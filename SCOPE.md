@@ -45,7 +45,7 @@ people describe these fixes for AI-sounding drafts:
 
 so the rival for Ellora is often a default prompt set that the buyer wrote, not another company. scoop has to see that, so it tracks the workaround as a competitor, records what people complain about in it, and reports when a new tool starts to replace it.
 
-our one-week test on Ellora found a direct rival inside reddit comments, and none of our search queries returned it by name. reddit comment search then returned 21 comments naming it from 20 accounts since 2026-11-10. the account that opened one thread asking for a fix had already recommended that rival a week earlier. this looks like seeding, but it's an inference and not proof.
+our one-week test on Ellora found a direct rival inside reddit comments, and none of our search queries returned it by name. reddit comment search then turned up many more comments naming it. that gap is why scoop reads comments and does not trust search alone.
 
 ## 5. positioning
 
