@@ -57,13 +57,26 @@ export class Outbox {
     this.lastAt = Date.now()
   }
 
-  /** A tapback on a message. Best effort: a channel without tapbacks is not an error. */
-  async react(messageId: string, emoji: string) {
-    await fetch(`${this.turnUrl}/actions`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ action: 'react', messageId, emoji, idempotencyKey: `${this.turnId}:react:${messageId}` }),
-    }).catch(() => undefined)
+  /** Every tapback this turn and what Keiki said, for the debug log (a failed tapback never fails the turn). */
+  reactions: { emoji: string; ok: boolean; status: number; error?: string }[] = []
+
+  /** A tapback on a message. On iMessage a new one from Scoop replaces its earlier one on that message. */
+  async react(messageId: string, emoji: string, remove = false) {
+    try {
+      const res = await fetch(`${this.turnUrl}/actions`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'react', messageId, emoji, ...(remove ? { remove: true } : {}), idempotencyKey: `${this.turnId}:react:${messageId}:${emoji}${remove ? ':rm' : ''}` }),
+      })
+      const body: any = await res.json().catch(() => ({}))
+      const entry = { emoji: `${remove ? '-' : ''}${emoji}`, ok: res.ok && body?.ok !== false, status: res.status, ...(res.ok ? {} : { error: String(body?.error ?? body?.code ?? '').slice(0, 40) }) }
+      this.reactions.push(entry)
+      console.log('tapback', JSON.stringify(entry))
+      return entry.ok
+    } catch (error) {
+      this.reactions.push({ emoji, ok: false, status: 0, error: error instanceof Error ? error.message.slice(0, 40) : 'error' })
+      return false
+    }
   }
 }
 
