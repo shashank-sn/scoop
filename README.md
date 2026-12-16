@@ -1,6 +1,7 @@
-# Scoop
-
-**A market intelligence analyst you text on iMessage.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/readme/banner-dark.svg">
+  <img alt="Scoop: a market intelligence analyst you text on iMessage" src="brand/readme/banner-light.svg" width="100%">
+</picture>
 
 Scoop gets to know your company the way a person would on a first call. Then it watches how real people, the press and AI answer engines talk about you and your rivals, and texts you only when something needs a decision.
 
@@ -48,21 +49,10 @@ https://www.reddit.com/r/email/comments/1yhmm7t/mailgun_alternative_for_specific
 
 ## How it works
 
-```mermaid
-flowchart LR
-  phone[iPhone / iMessage] <--> keiki[Keiki]
-  keiki -- signed turn, push mode --> turn["Worker /keiki/turn"]
-  turn -- model + tools --> opencode[OpenCode models]
-  turn -- reply bubbles, typing, tapbacks --> keiki
-  turn -- start scan --> queue[(Queue)]
-  queue --> scan[Scan jobs]
-  scan -- reddit, news, web, X, AI engines --> monid[Monid]
-  scan -- tag, detect, write --> opencode
-  scan --> d1[(D1)]
-  turn --> d1
-  scan -- notice: findings ready --> keiki
-  tick[Self-tick every 30 min] --> queue
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/readme/how-it-works-dark.svg">
+  <img alt="How Scoop works. iMessage on the iPhone talks to Keiki. Keiki sends each signed turn to the Worker at /keiki/turn, which calls OpenCode models with tools, reads and writes D1, starts scans on the Queue, and sends reply bubbles, typing and tapbacks back to Keiki. A self-tick every 30 minutes also feeds the Queue. Scan jobs pull reddit, news, web, X and AI engine answers from Monid, use OpenCode models to tag, detect and write, store results in D1, and send a findings-ready notice to Keiki." src="brand/readme/how-it-works-light.svg" width="100%">
+</picture>
 
 1. **Conversation.** Scoop is a Keiki agent in external harness mode. Keiki pushes each iMessage turn to a Cloudflare Worker, which runs its own model loop on OpenCode models. Replies go back as separate bubbles, with typing indicators, tapbacks and threaded replies. Each turn has a hard time budget, so a slow model never leaves you hanging.
 2. **Scans.** Scans run as background queue jobs, in phases:
