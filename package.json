@@ -10,7 +10,10 @@
     "deploy": "wrangler deploy",
     "build": "wrangler deploy --dry-run --outdir dist",
     "typecheck": "tsc --noEmit",
-    "test:loop": "node test/loop.e2e.mjs"
+    "test:loop": "node test/loop.e2e.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:demo": "node test/demo.e2e.mjs",
+    "db:migrate:local": "wrangler d1 migrations apply scoop --local"
   },
   "engines": {
     "node": ">=22.19.0"

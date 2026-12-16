@@ -1,0 +1,163 @@
+import type { TaggedMention } from './detect'
+
+export type Brand = {
+  id: number
+  workspace_id: string
+  name: string
+  url: string | null
+  sells: string | null
+  buyer: string | null
+  competitors: string[]
+  confirmed: number
+  last_scan_at: string | null
+}
+
+export type Query = { id: number; brand_id: number; text: string; about: string }
+
+export async function ensureWorkspace(db: D1Database, id: string, agentId: string) {
+  await db.prepare('INSERT INTO workspace (id, agent_id) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET agent_id = excluded.agent_id').bind(id, agentId).run()
+}
+
+export async function getWorkspace(db: D1Database, id: string) {
+  return db.prepare('SELECT id, agent_id, alerts FROM workspace WHERE id = ?').bind(id).first<{ id: string; agent_id: string; alerts: string }>()
+}
+
+export async function setAlerts(db: D1Database, id: string, alerts: string) {
+  await db.prepare('UPDATE workspace SET alerts = ? WHERE id = ?').bind(alerts, id).run()
+}
+
+function toBrand(row: any): Brand {
+  return { ...row, competitors: JSON.parse(row.competitors || '[]') }
+}
+
+export async function getBrand(db: D1Database, workspaceId: string): Promise<Brand | null> {
+  const row = await db.prepare('SELECT * FROM brand WHERE workspace_id = ? ORDER BY id DESC LIMIT 1').bind(workspaceId).first()
+  return row ? toBrand(row) : null
+}
+
+export async function getBrandById(db: D1Database, id: number): Promise<Brand | null> {
+  const row = await db.prepare('SELECT * FROM brand WHERE id = ?').bind(id).first()
+  return row ? toBrand(row) : null
+}
+
+export type BrandInput = {
+  name: string
+  url?: string | null
+  sells: string
+  buyer: string
+  competitors: string[]
+  confirmed: boolean
+  brandTerms: string[]
+  buyerProblems: string[]
+}
+
+/** Saves the profile and rebuilds the hidden queries. One brand per workspace: a new name replaces the old one. */
+export async function saveBrand(db: D1Database, workspaceId: string, input: BrandInput): Promise<Brand> {
+  const existing = await getBrand(db, workspaceId)
+  const competitors = dedupe(input.competitors).slice(0, 6)
+  if (existing && existing.name.toLowerCase() !== input.name.toLowerCase()) {
+    await db.batch([
+      db.prepare('DELETE FROM query WHERE brand_id = ?').bind(existing.id),
+      db.prepare('DELETE FROM brand WHERE id = ?').bind(existing.id),
+    ])
+  }
+  await db
+    .prepare(
+      `INSERT INTO brand (workspace_id, name, url, sells, buyer, competitors, confirmed) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (workspace_id, name) DO UPDATE SET url = coalesce(excluded.url, brand.url), sells = excluded.sells,
+       buyer = excluded.buyer, competitors = excluded.competitors, confirmed = max(brand.confirmed, excluded.confirmed)`,
+    )
+    .bind(workspaceId, input.name, input.url ?? null, input.sells, input.buyer, JSON.stringify(competitors), input.confirmed ? 1 : 0)
+    .run()
+  const brand = (await getBrand(db, workspaceId))!
+  const queries: [string, string][] = [
+    ...dedupe([input.name, ...input.brandTerms]).slice(0, 3).map(t => [t, 'brand'] as [string, string]),
+    ...competitors.map(c => [c, `competitor:${c}`] as [string, string]),
+    ...dedupe(input.buyerProblems).slice(0, 3).map(p => [p, 'category'] as [string, string]),
+  ]
+  await db.batch([
+    db.prepare('DELETE FROM query WHERE brand_id = ?').bind(brand.id),
+    ...queries.map(([text, about]) => db.prepare('INSERT OR IGNORE INTO query (brand_id, text, about) VALUES (?, ?, ?)').bind(brand.id, text, about)),
+  ])
+  return brand
+}
+
+export async function getQueries(db: D1Database, brandId: number): Promise<Query[]> {
+  return (await db.prepare('SELECT * FROM query WHERE brand_id = ? ORDER BY id').bind(brandId).all<Query>()).results
+}
+
+export type MentionRow = TaggedMention & { snippet?: string | null; source: string; tagged: number }
+
+export async function mentionsSince(db: D1Database, brandId: number, sinceIso: string): Promise<MentionRow[]> {
+  const rows = await db
+    .prepare(
+      `SELECT id, about, url, title, snippet, author, source, tagged, relevant, sentiment, intent, theme, voice,
+       coalesce(published_at, found_at) AS at FROM mention WHERE brand_id = ? AND coalesce(published_at, found_at) >= ?
+       ORDER BY at DESC LIMIT 2000`,
+    )
+    .bind(brandId, sinceIso)
+    .all<MentionRow>()
+  return rows.results.map(r => ({ ...r, at: isoish(r.at) }))
+}
+
+export async function untagged(db: D1Database, brandId: number, limit: number): Promise<MentionRow[]> {
+  const rows = await db
+    .prepare(
+      `SELECT id, about, url, title, snippet, author, source, tagged, coalesce(published_at, found_at) AS at
+       FROM mention WHERE brand_id = ? AND tagged = 0 ORDER BY id DESC LIMIT ?`,
+    )
+    .bind(brandId, limit)
+    .all<MentionRow>()
+  return rows.results
+}
+
+export async function addUsage(db: D1Database, workspaceId: string, calls: number, usd: number) {
+  const month = new Date().toISOString().slice(0, 7)
+  await db
+    .prepare(
+      `INSERT INTO usage (workspace_id, month, monid_calls, monid_usd) VALUES (?, ?, ?, ?)
+       ON CONFLICT (workspace_id, month) DO UPDATE SET monid_calls = monid_calls + excluded.monid_calls, monid_usd = monid_usd + excluded.monid_usd`,
+    )
+    .bind(workspaceId, month, calls, usd)
+    .run()
+}
+
+export type FindingRow = { id: number; brand_id: number; key: string; kind: string; body: string; evidence: string; created_at: string; delivered_at: string | null; message_id: string | null; rating: number | null }
+
+export async function pendingFindings(db: D1Database, workspaceId: string): Promise<FindingRow[]> {
+  return (
+    await db.prepare('SELECT * FROM finding WHERE workspace_id = ? AND delivered_at IS NULL ORDER BY id LIMIT 5').bind(workspaceId).all<FindingRow>()
+  ).results
+}
+
+export async function markDelivered(db: D1Database, id: number, messageId: string | null) {
+  await db.prepare("UPDATE finding SET delivered_at = datetime('now'), message_id = ? WHERE id = ?").bind(messageId, id).run()
+}
+
+export async function findingByMessage(db: D1Database, workspaceId: string, messageId: string) {
+  return db.prepare('SELECT * FROM finding WHERE workspace_id = ? AND message_id = ?').bind(workspaceId, messageId).first<FindingRow>()
+}
+
+export async function recentFindings(db: D1Database, workspaceId: string, limit = 5) {
+  return (
+    await db.prepare('SELECT * FROM finding WHERE workspace_id = ? AND delivered_at IS NOT NULL ORDER BY id DESC LIMIT ?').bind(workspaceId, limit).all<FindingRow>()
+  ).results
+}
+
+export async function dislikedKinds(db: D1Database, workspaceId: string): Promise<Record<string, number>> {
+  const rows = await db
+    .prepare("SELECT kind, count(*) AS n FROM finding WHERE workspace_id = ? AND rating < 0 AND created_at >= datetime('now', '-30 days') GROUP BY kind")
+    .bind(workspaceId)
+    .all<{ kind: string; n: number }>()
+  return Object.fromEntries(rows.results.map(r => [r.kind, r.n]))
+}
+
+function dedupe(items: string[]) {
+  const seen = new Set<string>()
+  return items.map(s => s.trim()).filter(s => s && !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase()))
+}
+
+function isoish(s: string) {
+  // D1 datetime('now') has no T or Z
+  return /T/.test(s) ? s : `${s.replace(' ', 'T')}Z`
+}

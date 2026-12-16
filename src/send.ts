@@ -1,0 +1,53 @@
+// iMessage delivery for one turn, through Keiki's turn API. Keeps the messages a turn sends to three
+// bubbles (Keiki's shared-line rule allows 3 sends before the contact replies) and returns message ids,
+// which the stock client drops, so tapbacks and threaded replies can be mapped back to findings.
+
+export type Bubble = { text: string; replyTo?: string; findingId?: number }
+
+export class Outbox {
+  bubbles: Bubble[] = []
+  constructor(
+    private turnUrl: string,
+    private token: string,
+    private turnId: string,
+    readonly max = 3,
+  ) {}
+
+  room() {
+    return this.max - this.bubbles.length
+  }
+
+  /** Sends one bubble now. Returns its Keiki message id, or null when it was not sent. */
+  async send(bubble: Bubble): Promise<string | null> {
+    if (!bubble.text.trim() || this.room() <= 0) return null
+    const n = this.bubbles.push(bubble)
+    const res = await fetch(`${this.turnUrl}/messages`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        text: bubble.text.trim(),
+        idempotencyKey: `${this.turnId}:b${n}`,
+        ...(bubble.replyTo ? { replyToMessageId: bubble.replyTo } : {}),
+      }),
+    })
+    const body: any = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(`message_delivery_failed:${body?.error ?? res.status}`)
+    return body?.messageId ?? body?.result?.messageId ?? null
+  }
+
+  /** A tapback on a message. Best effort: a channel without tapbacks is not an error. */
+  async react(messageId: string, emoji: string) {
+    await fetch(`${this.turnUrl}/actions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'react', messageId, emoji, idempotencyKey: `${this.turnId}:react:${messageId}` }),
+    }).catch(() => undefined)
+  }
+}
+
+/** Splits a model reply into at most `max` bubbles on blank lines, the way people text. */
+export function toBubbles(text: string, max: number): string[] {
+  const parts = text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
+  if (parts.length <= max) return parts
+  return [...parts.slice(0, max - 1), parts.slice(max - 1).join('\n\n')]
+}

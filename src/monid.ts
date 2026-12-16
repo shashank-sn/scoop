@@ -4,6 +4,7 @@ import type { Env } from './env'
 // Prices are Monid's list prices read on 2026-12-16; the real cost is whatever Monid bills.
 
 export type Source = 'reddit' | 'news' | 'web' | 'x'
+export type Fresh = 'day' | 'week' | 'month'
 
 export type RawMention = {
   source: Source
@@ -16,7 +17,7 @@ export type RawMention = {
 
 type Adapter = {
   priceUsd: number
-  request: (q: string, fresh: 'hour' | 'day' | 'week') => { provider: string; endpoint: string; input: unknown }
+  request: (q: string, fresh: Fresh) => { provider: string; endpoint: string; input: unknown }
   normalize: (output: any) => RawMention[]
 }
 
@@ -26,7 +27,7 @@ const ADAPTERS: Record<Source, Adapter> = {
     request: (q, fresh) => ({
       provider: 'litescrape',
       endpoint: '/reddit/search',
-      input: { queryParams: { q, limit: 25, sort: 'new', time: fresh } },
+      input: { queryParams: { q, limit: 20, sort: fresh === 'month' ? 'relevance' : 'new', time: fresh } },
     }),
     normalize: out =>
       (out?.posts ?? []).map((p: any) => ({
@@ -43,7 +44,7 @@ const ADAPTERS: Record<Source, Adapter> = {
     request: (q, fresh) => ({
       provider: 'search1api',
       endpoint: '/promo/news',
-      input: { body: { query: q, max_results: 10, time_range: fresh === 'week' ? 'week' : 'day' } },
+      input: { body: { query: q, max_results: 10, time_range: fresh } },
     }),
     normalize: out =>
       (out?.results ?? []).map((r: any) => ({
@@ -59,7 +60,7 @@ const ADAPTERS: Record<Source, Adapter> = {
     request: (q, fresh) => ({
       provider: 'context.dev',
       endpoint: '/web/search',
-      input: { body: { query: q, numResults: 10, freshness: fresh === 'week' ? 'last_week' : 'last_24_hours' } },
+      input: { body: { query: q, numResults: 10, freshness: fresh === 'month' ? 'last_month' : fresh === 'week' ? 'last_week' : 'last_24_hours' } },
     }),
     normalize: out =>
       (out?.results ?? []).map((r: any) => ({
@@ -69,18 +70,23 @@ const ADAPTERS: Record<Source, Adapter> = {
         snippet: r.description || undefined,
       })),
   },
-  // Kept for the product; off in the hackathon entry (SCOPE.md section 10). Enable with SCOOP_SOURCES.
+  // Off by default (SCOPE.md section 10). Monid has no licensed X endpoint; this one finds public X posts
+  // through Google Search, so coverage is partial. Enable with SCOOP_SOURCES=reddit,news,web,x.
   x: {
     priceUsd: 0.00188,
     request: q => ({ provider: 'scrapecreators', endpoint: '/twitter/search-posts', input: { queryParams: { query: q } } }),
     normalize: out =>
-      (out?.tweets ?? out?.results ?? []).map((t: any) => ({
-        source: 'x' as const,
-        url: t.url ?? t.link,
-        title: (t.text ?? t.full_text ?? '').slice(0, 200),
-        author: t.author?.username ?? t.user?.screen_name,
-        publishedAt: t.created_at,
-      })),
+      (out?.posts ?? out?.tweets ?? []).map((t: any) => {
+        const text = t.note_tweet?.note_tweet_results?.result?.text ?? t.legacy?.full_text ?? t.text ?? ''
+        return {
+          source: 'x' as const,
+          url: t.url ?? (t.rest_id ? `https://x.com/i/status/${t.rest_id}` : ''),
+          title: text.slice(0, 200),
+          snippet: text.slice(200, 600) || undefined,
+          author: t.core?.user_results?.result?.legacy?.screen_name ?? t.user?.screen_name,
+          publishedAt: t.legacy?.created_at ? new Date(t.legacy.created_at).toISOString() : undefined,
+        }
+      }),
   },
 }
 
@@ -91,7 +97,7 @@ export function enabledSources(env: Env): Source[] {
 
 export type SearchResult = { mentions: RawMention[]; costUsd: number; calls: number; errors: string[] }
 
-export async function search(env: Env, source: Source, q: string, fresh: 'hour' | 'day' | 'week'): Promise<SearchResult> {
+export async function search(env: Env, source: Source, q: string, fresh: Fresh): Promise<SearchResult> {
   if (!env.MONID_API_KEY) throw new Error('config_missing:MONID_API_KEY')
   const adapter = ADAPTERS[source]
   const res = await fetch('https://api.monid.ai/v1/run', {
