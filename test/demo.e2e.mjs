@@ -271,7 +271,7 @@ if (!/\d/.test(linkBubble.text.split('\n')[1] ?? '')) fail('the report text has 
 const page = await fetch(reportUrl)
 const html = await page.text()
 if (page.status !== 200) fail(`report page answered ${page.status}`)
-for (const tag of ['og:title', 'og:description', 'og:image', 'class="chart"', 'why it matters to your buyer']) if (!html.includes(tag) && !(tag === 'class="chart"' && /No mentions about you/.test(html))) fail(`report page is missing ${tag}`)
+for (const tag of ['og:title', 'og:description', 'og:image', 'class="chart"', 'Why it matters']) if (!html.includes(tag) && !(tag === 'class="chart"' && /No mentions about you/.test(html))) fail(`report page is missing ${tag}`)
 if (/<script/i.test(html)) fail('report page has a script')
 const og = await fetch(`${base}/og.png`)
 if (og.status !== 200 || og.headers.get('content-type') !== 'image/png') fail('og.png is not served')

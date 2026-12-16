@@ -8,6 +8,7 @@ import { checkinJob } from './checkin'
 import { FLOWER, notFoundPage, PAGE_HEADERS, renderReport } from './page'
 import { getReport } from './report'
 import { OG_PNG_BASE64 } from './og'
+import { ALLO_WOFF2_BASE64 } from './font'
 
 // Workers Free allows 50 subrequests per invocation. Count them per queue job so a job that gets close
 // shows up in the logs (the demo test fails on any job over the limit).
@@ -37,6 +38,8 @@ app.get('/r/:id', async c => {
 // The link preview image iMessage shows above the report's title.
 const ogPng = Uint8Array.from(atob(OG_PNG_BASE64), ch => ch.charCodeAt(0))
 app.get('/og.png', c => c.body(ogPng, 200, { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' }))
+const allo = Uint8Array.from(atob(ALLO_WOFF2_BASE64), ch => ch.charCodeAt(0))
+app.get('/fonts/allo.woff2', c => c.body(allo, 200, { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=31536000, immutable' }))
 app.get('/favicon.svg', c =>
   c.body(FLOWER.replace('class="flower"', 'xmlns="http://www.w3.org/2000/svg"').replace(' aria-hidden="true"', ''), 200, { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=86400' }),
 )
