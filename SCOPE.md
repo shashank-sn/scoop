@@ -1,6 +1,6 @@
 # scoop: scope document
 
-working name. written 2026-12-16, and prices and features were read on that date and can change.
+the day-zero plan. what shipped is in README.md, and some of this (X off, no AI visibility in v1) changed during the build. working name. written 2026-12-16, and prices and features were read on that date and can change.
 
 ## 1. what scoop is
 
@@ -45,7 +45,7 @@ people describe these fixes for AI-sounding drafts:
 
 so the rival for Ellora is often a default prompt set that the buyer wrote, not another company. scoop has to see that, so it tracks the workaround as a competitor, records what people complain about in it, and reports when a new tool starts to replace it.
 
-our one-week test on Ellora found a direct rival, [Zavus](https://zavus.ai/), inside reddit comments, and none of our search queries returned it by name. reddit comment search then returned 21 comments naming it from 20 accounts since 2026-11-10. the account that opened one thread asking for a fix had already recommended Zavus a week earlier. this looks like seeding, but it's an inference and not proof.
+our one-week test on Ellora found a direct rival inside reddit comments, and none of our search queries returned it by name. reddit comment search then returned 21 comments naming it from 20 accounts since 2026-11-10. the account that opened one thread asking for a fix had already recommended that rival a week earlier. this looks like seeding, but it's an inference and not proof.
 
 ## 5. positioning
 
@@ -204,7 +204,7 @@ each source is a separate adapter with one interface: search, fetch thread, norm
 | X posts | scrapecreators /twitter/search-posts, with sft /free/x/search as an option | mentions and competitor posts |
 | news and web | search1api /promo/news, context.dev /web/search | coverage |
 
-the X adapter stays in the codebase and is **off in the hackathon entry**, because the organizers asked builders to avoid X scraping projects. it turns on for the product afterwards. third-party scraping of X and reddit carries terms of service risk, so we'll review it before charging money, keep only public content, store links and excerpts, and do not build profiles of private people.
+update, 2026-12-16: the X adapter is **on in the hackathon demo** by the owner's decision, knowing the organizers asked builders to avoid X scraping projects. `SCOOP_SOURCES=reddit,news,web` turns it off. third-party scraping of X and reddit carries terms of service risk, so we'll review it before charging money, keep only public content, store links and excerpts, and do not build profiles of private people.
 
 ## 11. architecture and tools
 

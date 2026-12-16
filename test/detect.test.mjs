@@ -44,7 +44,7 @@ test('unhappy rival customers are an opening, irrelevant mentions are ignored', 
 })
 
 test('repeated authors are flagged as possible seeding', () => {
-  const ms = [1, 2, 3].map(h => m('competitor:Zavus', h, { intent: 'recommending', sentiment: 'negative', author: 'u/same' }))
+  const ms = [1, 2, 3].map(h => m('competitor:Rivalco', h, { intent: 'recommending', sentiment: 'negative', author: 'u/same' }))
   assert.deepEqual(detect(ms, { now, mode: 'shift' })[0].seeding, ['u/same'])
 })
 
