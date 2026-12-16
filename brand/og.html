@@ -1,17 +1,13 @@
 <!DOCTYPE html><html><head><style>
-body{margin:0;width:1200px;height:630px;background:#FDFCFF;font-family:-apple-system,"Helvetica Neue",Helvetica,Arial,sans-serif;overflow:hidden;position:relative}
-.pat{position:absolute;inset:0}
-.flower{position:absolute;left:40px;top:40px;width:520px;height:572px}
-.txt{position:absolute;left:600px;top:110px;width:560px;color:#0B0713}
-.k{font-size:30px;font-weight:700;color:#7B6CE0;letter-spacing:.02em}
-h1{font-size:104px;line-height:1;margin:14px 0 18px;letter-spacing:-.04em}
-p{font-size:30px;line-height:1.35;margin:0;color:#4A4360}
-.bars{display:flex;align-items:flex-end;gap:14px;height:120px;margin-top:40px}
-.bars i{display:block;width:44px;border-radius:8px 8px 3px 3px;background:#CFC8EE}
-.bars i.y{background:#7B6CE0}
+@font-face{font-family:Allo;src:url(fonts/allo-latin.woff2) format("woff2");font-weight:100 900}
+body{margin:0;width:1200px;height:630px;background:#fff;font-family:Allo;overflow:hidden;position:relative;-webkit-font-smoothing:antialiased}
+.f{position:absolute;left:96px;top:50%;transform:translateY(-50%);width:300px;height:310px}
+.t{position:absolute;left:470px;top:50%;transform:translateY(-50%);width:640px;color:#171717}
+h1{font-size:112px;line-height:1;margin:0 0 28px;letter-spacing:-.045em;font-weight:650}
+p{font-size:34px;line-height:1.35;margin:0;color:#6B6B6B;letter-spacing:-.01em}
+.line{position:absolute;left:0;right:0;bottom:0;height:10px;background:#7B6CE0}
 </style></head><body>
-<svg class="pat" width="1200" height="630"><defs><pattern id="p" width="70" height="70" patternUnits="userSpaceOnUse"><g fill="#E9E5FB"><g transform="translate(17 17)"><ellipse rx="3" ry="8"/><ellipse rx="3" ry="8" transform="rotate(60)"/><ellipse rx="3" ry="8" transform="rotate(120)"/></g><circle cx="52" cy="52" r="3"/></g></pattern></defs><rect width="1200" height="630" fill="url(#p)"/></svg>
-<svg class="flower" viewBox="80 110 550 570"><path fill="#7B6CE0" d="
+<svg class="f" viewBox="80 110 550 570"><path fill="#7B6CE0" d="
     M 230 128
     C 268 112, 318 190, 341 268
     C 350 200, 377 126, 410 122
@@ -41,6 +37,6 @@ p{font-size:30px;line-height:1.35;margin:0;color:#4A4360}
   <circle cx="427" cy="366" r="8" fill="#fff"/>
   <path d="M 356 450 C 359 465, 377 467, 380 449" fill="none" stroke="#0B0713" stroke-width="7" stroke-linecap="round"/>
 </svg>
-<div class="txt"><div class="k">SCOOP</div><h1>the read</h1><p>what happened, why it matters to your buyer, and what to do next.</p>
-<div class="bars"><i style="height:50%"></i><i style="height:72%"></i><i class="y" style="height:100%"></i><i style="height:38%"></i><i style="height:60%"></i><i class="y" style="height:84%"></i></div></div>
+<div class="t"><h1>The read</h1><p>What happened, why it matters to your buyer, and what to do next.</p></div>
+<div class="line"></div>
 </body></html>
