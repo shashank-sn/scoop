@@ -5,5 +5,24 @@
   "compatibility_date": "2026-12-01",
   // @onkeiki/channels verifies signatures with node:crypto.
   "compatibility_flags": ["nodejs_compat"],
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "scoop",
+      // Create with `npx wrangler d1 create scoop` and paste the id here, then
+      // `npx wrangler d1 migrations apply scoop --remote`.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "queues": {
+    "producers": [{ "binding": "JOBS", "queue": "scoop-jobs" }],
+    // One job at a time, no batching delay, no retries: a turn must not be answered twice.
+    "consumers": [{ "queue": "scoop-jobs", "max_batch_size": 1, "max_batch_timeout": 0, "max_retries": 0 }]
+  },
+  "triggers": {
+    // every 30 minutes: background scans. 03:30 UTC (9:00 IST): daily brief.
+    "crons": ["*/30 * * * *", "30 3 * * *"]
+  }
 }

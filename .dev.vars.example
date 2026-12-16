@@ -5,9 +5,17 @@
 OPENCODE_API_KEY=
 # Required. A chat-completions model id from GET https://opencode.ai/inference/v1/models, e.g. glm-5.3-flash.
 SCOOP_MODEL=
+# Model routing, comma lists with fallback. Tested: write glm-5.3,glm-5.3-flash / tag gpt-6-luna,glm-5.3-flash / decide jev-1.13
+SCOOP_MODEL_WRITE=
+SCOOP_MODEL_TAG=
+SCOOP_MODEL_DECIDE=
 # Optional. Defaults to the OpenCode Zen OpenAI-compatible endpoint.
 OPENCODE_BASE_URL=
 # Signing secret for the Keiki agent. `npx @onkeiki/cli init` writes it to .dev.vars.
 KEIKI_SIGNING_SECRET=
-# Monid key. Not used until the day 2 adapters.
+# Optional. Lets background scans text first through Keiki notices.
+KEIKI_API_KEY=
+# Monid key for reddit, news and web search.
 MONID_API_KEY=
+# Optional. Sources to scan, default reddit,news,web. Add x only after reading README "X".
+SCOOP_SOURCES=

@@ -3,6 +3,9 @@ import type { Context } from 'hono'
 import type { Env } from './env'
 import { runTurn } from './turn'
 
+const LIKE = new Set(['like', 'love', 'emphasize', '👍', '❤️', '‼️', '🔥'])
+const DISLIKE = new Set(['dislike', 'laugh', '👎', '😂', '❓'])
+
 // Keiki POSTs one signed request per turn. Verify the raw body, answer 202,
 // and let waitUntil keep the Worker alive while the model answers.
 export async function keikiTurn(c: Context<{ Bindings: Env }>) {
@@ -18,8 +21,25 @@ export async function keikiTurn(c: Context<{ Bindings: Env }>) {
     throw error
   }
 
-  // Arrivals, cancellations and reactions are acknowledged and left to Keiki for now:
-  // an unconsumed arrival is answered by the next turn. Reactions become relevance feedback on day 3.
-  if (request.kind === 'turn') c.executionCtx.waitUntil(runTurn(request.turn, request.turnToken, c.env))
+  if (request.kind === 'turn') {
+    // A queue consumer gets 15 minutes; waitUntil gets 30 seconds, too short for a first scan.
+    try {
+      await c.env.JOBS.send({ type: 'turn', turn: request.turn, turnToken: request.turnToken })
+    } catch (error) {
+      console.error('queue_send_failed', error instanceof Error ? error.message : error)
+      c.executionCtx.waitUntil(runTurn(request.turn, request.turnToken, c.env))
+    }
+  }
+  // A tapback on a finding is relevance feedback: dislikes make that kind of finding rank lower.
+  if (request.kind === 'reaction') {
+    const { reaction, conversationId } = request.reaction
+    if (reaction.on === 'outbound' && reaction.messageId && reaction.emoji) {
+      const e = reaction.emoji.toLowerCase()
+      const rating = reaction.removed ? null : LIKE.has(e) ? 1 : DISLIKE.has(e) ? -1 : null
+      c.executionCtx.waitUntil(
+        c.env.DB.prepare('UPDATE finding SET rating = ? WHERE workspace_id = ? AND message_id = ?').bind(rating, conversationId, reaction.messageId).run(),
+      )
+    }
+  }
   return c.json({ accepted: true }, 202)
 }

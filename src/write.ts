@@ -1,0 +1,84 @@
+import type { Brand } from './db'
+import type { Cluster, Kind } from './detect'
+import type { Env } from './env'
+import { json } from './llm'
+
+// Turns detected clusters into findings: what happened, why it matters to the buyer, what to do.
+// The model writes the three lines from the evidence only; the code adds the counts and the link,
+// so every finding carries its source.
+
+export const EMOJI: Record<Kind, string> = {
+  leak: '🚨',
+  opening: '🎯',
+  rival_heat: '🔥',
+  demand: '🙋',
+  sentiment_drop: '📉',
+  praise: '💚',
+  ai_gap: '🤖',
+  ai_rival_rise: '🤖',
+  ai_lead: '🤖',
+}
+
+const MEANING: Record<Kind, string> = {
+  leak: "the user's own customers complaining or leaving",
+  opening: "a competitor's customers complaining or leaving, a chance to win them",
+  rival_heat: 'a competitor suddenly getting a lot more attention than usual',
+  demand: 'buyers asking for a recommendation in the category, a chance to show up',
+  sentiment_drop: "sentiment about the user's brand getting worse",
+  praise: 'people recommending the brand, worth amplifying',
+  ai_gap: 'AI answer engines (ChatGPT, Perplexity, Google AI Overview) name a competitor for a buyer question and leave the brand out',
+  ai_rival_rise: 'a competitor now shows up in more AI answer engine answers, or first, than last time',
+  ai_lead: 'AI answer engines name the brand first for a buyer question',
+}
+
+export type Written = { cluster: Cluster; body: string }
+
+export async function writeFindings(env: Env, brand: Brand, clusters: Cluster[]): Promise<Written[]> {
+  if (!clusters.length) return []
+  const input = clusters.map((c, i) => ({
+    i,
+    kind: c.kind,
+    meaning: MEANING[c.kind],
+    about: c.about === 'brand' ? brand.name : c.about.replace('competitor:', ''),
+    theme: c.theme,
+    mentions: c.recent,
+    negative: c.negative,
+    who: c.voices,
+    repeated_authors: c.seeding,
+    evidence: c.evidence.map(m => ({ title: m.title, source: hostOf(m.url), sentiment: m.sentiment, intent: m.intent })),
+    ...(c.kind.startsWith('ai_') ? { note: 'mentions = number of AI answers checked; say how many of them name whom, e.g. "named in 4 of 6 answers"' } : {}),
+  }))
+  const out = await json<{ i: number; what: string; why: string; do: string }[]>(
+    env,
+    'write',
+    `You write findings for the team that runs ${brand.name}, which sells ${brand.sells ?? 'unknown'} to ${brand.buyer ?? 'unknown'}.
+The reader works at ${brand.name}. Actions are for them: marketing, product, support or sales moves by ${brand.name},
+never advice to a customer. A competitor's customers leaving is a chance for ${brand.name} to win them.
+For each item write three short lines a founder reads on a phone:
+- what: what happened, in plain words, with the number of mentions. Under 90 characters.
+- why: why it matters to their buyer specifically. Under 90 characters.
+- do: one concrete action this week, starting with a verb. Under 90 characters.
+Use only the evidence given. If repeated_authors is not empty, say in "what" that it may be seeded, as an inference.
+Write in lowercase, plain and direct, no hype, no hashtags. Return [{i, what, why, do}].`,
+    JSON.stringify(input),
+  ).catch(() => null)
+  if (!Array.isArray(out)) return []
+  const used = new Set<string>()
+  return out
+    .filter(o => clusters[o.i] && o.what && o.why && o.do)
+    .map(o => {
+      const c = clusters[o.i]!
+      // Each finding links its own proof, not one already shown above it.
+      const link = c.evidence.find(e => !used.has(e.url))?.url ?? c.evidence[0]?.url ?? ''
+      used.add(link)
+      return { cluster: c, body: `${EMOJI[c.kind]} ${o.what}\nwhy: ${o.why}\ndo: ${o.do}\n${link}`.trim() }
+    })
+}
+
+export function hostOf(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
