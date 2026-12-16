@@ -4,6 +4,7 @@
 //
 //   OPENCODE_API_KEY=... MONID_API_KEY=... SCOOP_MODEL=glm-5.3-flash npm run test:demo
 import { execFileSync, spawn } from 'node:child_process'
+import { unquoteInvented } from '../src/guards.ts'
 import { createHmac, randomBytes } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -166,6 +167,9 @@ async function text(words, opts = {}) {
   for (const b of bubbles) show(b)
   console.log(`   [turn ${secs.toFixed(1)}s, ${bubbles.length} bubbles]`)
   if (secs > 30) fail(`a turn took ${secs.toFixed(1)}s; turns must close in well under 30s`)
+  const userSaid = [...history.filter(h => h.role === 'user').map(h => h.content), words].join('\n')
+  const quoted = bubbles.find(b => unquoteInvented([b.text], userSaid)[0] !== b.text)
+  if (quoted) fail(`Scoop put words in quotes the user never said: ${quoted.text}`)
   history.push({ role: 'user', content: words })
   history.push({ role: 'assistant', content: bubbles.map(b => b.text).join('\n\n') })
   return bubbles
