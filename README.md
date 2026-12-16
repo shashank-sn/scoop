@@ -6,6 +6,10 @@ Scoop gets to know your company the way a person would on a first call. Then it 
 
 It's built on [Keiki](https://onkeiki.com) (iMessage) and [Monid](https://monid.ai) (data), and runs on Cloudflare Workers.
 
+## The subscription it kills
+
+Brand monitoring is sold as a monthly seat. [Brand24](https://brand24.com/prices/) costs $249 to $699 a month billed monthly (Individual to Business), and it caps you at 3 to 25 keywords. Scoop has no subscription: you pay for the data and model calls a scan uses. Brand24 covers more sources, languages and history, so Scoop doesn't claim parity. It answers a different question: what should I do about this? [SCOPE.md](SCOPE.md#6-competitors-and-pricing) has the full comparison.
+
 ## The idea: decisions, not mentions
 
 Brand monitoring tools give you a feed of keyword hits and a dashboard you stop opening by week two. Scoop tracks **perception** instead. That means four things:
@@ -64,6 +68,10 @@ https://www.reddit.com/r/email/comments/1yhmm7t/mailgun_alternative_for_specific
 4. **Detection.** Plain code compares the last 48 hours with the 30 days before. It finds leaks, openings, buyer demand, rival spikes, sentiment drops and shifts in AI answers. Only real people count as unhappy customers or fans, never vendors or press. When the same accounts keep recommending something, Scoop flags it as "may be seeded" and labels that as an inference.
 5. **Writing.** A model turns each cluster into what happened, why it matters to your buyer and what to do. It uses only the evidence and what you told Scoop about your edge. The code adds the link.
 6. **Delivery.** Findings arrive in the reply, or later through Keiki notices when Scoop texts first. Quiet hours, daily caps and a decision model gate every text you didn't ask for. The weekly report is built from stored numbers, never by the model.
+
+## A note on X
+
+The organizers asked builders to avoid X scraping. Scoop's X source goes through Monid's X endpoints, which are scrapers, and it's on in this demo by choice. It's one source of several, and the product doesn't depend on it. To turn it off, set `SCOOP_SOURCES=reddit,news,web` on the Worker.
 
 ## Business use cases
 
