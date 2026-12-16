@@ -41,7 +41,8 @@ h2{font-size:20px;line-height:1.3;letter-spacing:-.02em;margin:0 0 6px;font-weig
 .stat span{display:block;color:var(--muted);font-size:13px;margin-top:6px;line-height:1.4}
 .card{border:1px solid var(--line);border-radius:12px;padding:24px;background:var(--bg)}
 .card+.card{margin-top:12px}
-.card h3{margin:0;font-size:17px;line-height:1.4;font-weight:600;letter-spacing:-.01em}
+.card h3{margin:0 0 18px;padding-bottom:16px;border-bottom:1px solid var(--line);font-size:17px;line-height:1.4;font-weight:600;letter-spacing:-.01em}
+.card h3+.row{margin-top:0}
 .row{display:grid;grid-template-columns:120px 1fr;gap:12px;margin-top:14px;font-size:15px}
 .row .l{color:var(--faint)}
 @media (max-width:480px){.row{grid-template-columns:1fr;gap:2px}}
