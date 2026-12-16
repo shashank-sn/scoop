@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "scoop",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // @onkeiki/channels verifies signatures with node:crypto.
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true }
+}
