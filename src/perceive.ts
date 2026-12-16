@@ -1,3 +1,4 @@
+import { toneNote } from './guards'
 import { mentionsSince, type Brand, type MentionRow } from './db'
 import { hostOf } from './write'
 
@@ -28,7 +29,8 @@ export async function perception(db: D1Database, brand: Brand, days: number) {
     negative_themes: tally(ours.filter(m => m.sentiment === 'negative'), m => m.theme),
     who_is_talking: tally(ours, m => m.voice),
     share_of_voice_mentions_vs_rivals: voice,
-    examples: ours.slice(0, 4).map(m => ({ title: m.title, url: m.url, sentiment: m.sentiment, source: hostOf(m.url) })),
+    examples: examplesBothSides(ours).map(m => ({ title: m.title, url: m.url, sentiment: m.sentiment, source: hostOf(m.url) })),
+    tone_note: toneNote(ours),
   }
 }
 
@@ -52,4 +54,12 @@ export async function searchMentions(db: D1Database, brand: Brand, f: SearchFilt
     total: hits.length,
     items: hits.slice(0, 6).map(m => ({ id: m.id, title: m.title, url: m.url, about: m.about, sentiment: m.sentiment, intent: m.intent, theme: m.theme, at: m.at.slice(0, 10) })),
   }
+}
+
+/** Up to 4 examples, with a positive and a negative one first when both exist, so "mixed" is never one-sided. */
+function examplesBothSides<T extends { sentiment?: string | null }>(ours: T[]): T[] {
+  const pos = ours.find(m => m.sentiment === 'positive')
+  const neg = ours.find(m => m.sentiment === 'negative')
+  const first = [pos, neg].filter((m): m is T => !!m)
+  return [...first, ...ours.filter(m => !first.includes(m))].slice(0, 4)
 }

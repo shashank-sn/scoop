@@ -1,9 +1,10 @@
 import { completeWithRetry, createTurnClient, keikiMessagesPrompt, type KeikiTurn } from '@onkeiki/channels'
-import { generateText, isStepCount, type ModelMessage } from 'ai'
+import { generateText, type ModelMessage, type StepResult } from 'ai'
 import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace } from './db'
 import { polish } from './polish'
+import { unquoteInvented } from './guards'
 import type { Env } from './env'
-import { withFallback } from './model'
+import { chatModel, modelIds, withFallback } from './model'
 import { prefetchSite, siteContext } from './onboard'
 import { instructions } from './persona'
 import { channelTools, KeikiMcp } from './mcp'
@@ -17,8 +18,22 @@ import { buildReport, sendReport } from './report'
 const QUIET_FIRST_PASS =
   "first pass: nothing from buyers, switchers or angry users that needs you right now. the deeper pass (news, X, the AI answer engines) is still running, i'll text if it turns something up"
 
-/** Model time per turn. Turns run in waitUntil (30 s after the response), so this leaves room to send. */
-const TURN_MODEL_MS = 20_000
+/**
+ * Hard budget for a chat turn's own work (model, retry, editor), from the turn's start. Turns run in waitUntil,
+ * which Cloudflare cuts 30 s after the response, and Keiki fails a turn that runs out of time. A turn never
+ * fails for being slow: it sends what it has, a quick retry, or an honest one-liner.
+ */
+const TURN_BUDGET_MS = 24_000
+/** The main model call ends by this long before the budget, so a quick retry and sending still fit. */
+const RESERVE_MS = 7_000
+/** The editor pass runs only with at least this much budget left, and never longer than POLISH_MAX_MS. */
+const POLISH_MIN_LEFT_MS = 5_000
+const POLISH_MAX_MS = 4_000
+/** Keiki history sent to the model. Older turns only make every step slower. */
+const HISTORY_TURNS = 16
+/** Tools whose result the model doesn't need to read: once a step has text and only these, the reply is done. */
+const FIRE_AND_FORGET = new Set(['save_profile', 'remember', 'set_alerts', 'correct_mention', 'save_brand'])
+const SLOW_LINE = 'my brain buffered on that one, my bad. send it again?'
 /** A turn that started a scan waits for its first finding until this long after the turn began. */
 const TURN_WAIT_MS = 25_000
 
@@ -60,6 +75,9 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     }
 
     const turnStart = Date.now()
+    const deadline = Date.parse(turn.deadline)
+    const budgetEnd = Math.min(turnStart + TURN_BUDGET_MS, Number.isFinite(deadline) ? deadline - 5_000 : Infinity)
+    const left = () => budgetEnd - Date.now()
     await client.typing()
     const userText = userMessages.map(m => m.text).join('\n')
     const brand = await getBrand(db, workspaceId)
@@ -102,7 +120,7 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     const site = await prefetchSite(userText)
     if (site) context.push(siteContext(site))
 
-    const history: ModelMessage[] = turn.history.map(entry =>
+    const history: ModelMessage[] = turn.history.slice(-HISTORY_TURNS).map(entry =>
       entry.role === 'assistant' ? { role: 'assistant', content: entry.content } : { role: 'user', content: entry.content },
     )
     // Like a person would: a tapback on their message says "on it" while the scan runs.
@@ -135,21 +153,49 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     // Native iMessage polls, when Keiki offers them on this turn; render_cards is used by the report.
     const native = await channelTools(mcp, { polls: env.SCOOP_POLLS === 'on' })
     if (Object.keys(native.tools).length) context.push(`Native iMessage tools on this line: ${Object.keys(native.tools).join(', ')}.`)
-    const result = await withFallback(env, 'chat', m => generateText({
-      model: m,
-      instructions: [instructions, turn.instructions, ...context].filter(Boolean).join('\n\n'),
-      messages: [...history, { role: 'user', content: keikiMessagesPrompt(turn.messages) }],
-      tools: { ...scoopTools(env, workspaceId, state), ...native.tools },
-      stopWhen: isStepCount(6),
-      // Turns run in waitUntil, which Cloudflare cuts 30 s after the response: keep the model well inside it.
-      abortSignal: AbortSignal.timeout(Math.max(1_000, Math.min(TURN_MODEL_MS, Date.parse(turn.deadline) - Date.now() - 5_000))),
-    }))
+    // The model call. The 85 s failure was a multi-step call (save_profile, then a second full-prompt step
+    // just to write the reply) running into the abort: the reply text usually comes with the tool call, so the
+    // call stops there instead of paying for another step. Steps are kept as they finish, so an abort still
+    // leaves the text written so far.
+    const system = [instructions, turn.instructions, ...context].filter(Boolean).join('\n\n')
+    const prompt = keikiMessagesPrompt(turn.messages)
+    let steps: StepResult<any>[] = []
+    let usage: { model: string; tokensIn?: number; tokensOut?: number } | undefined
+    try {
+      const result = await withFallback(env, 'chat', m => {
+        const ms = left() - RESERVE_MS
+        if (ms < 2_000) throw Object.assign(new Error('turn_budget_spent'), { name: 'AbortError' })
+        return generateText({
+          model: m,
+          instructions: system,
+          messages: [...history, { role: 'user', content: prompt }],
+          tools: { ...scoopTools(env, workspaceId, state), ...native.tools },
+          stopWhen: ({ steps: done }) => {
+            steps = done
+            const last = done.at(-1)
+            if (done.length >= 5 || state.reported || state.scan) return true
+            return !!last?.text.trim() && last.toolCalls.length > 0 && last.toolCalls.every(c => FIRE_AND_FORGET.has(c.toolName))
+          },
+          abortSignal: AbortSignal.timeout(ms),
+        })
+      })
+      steps = result.steps
+      usage = { model: result.response.modelId, tokensIn: result.totalUsage.inputTokens, tokensOut: result.totalUsage.outputTokens }
+    } catch (error) {
+      console.warn('turn_model_slow', { steps: steps.length, ms: Date.now() - turnStart, error: error instanceof Error ? error.message.slice(0, 200) : error })
+      if (!steps.some(s => s.text.trim()) && !state.sent && !state.reported) {
+        // Retry once, small: the fast model, no tools, recent history only.
+        const quick = await quickReply(env, system, history.slice(-6), prompt, Math.min(8_000, left() - 1_500))
+        steps = quick ? [{ text: quick } as StepResult<any>] : []
+        if (!quick && !turn.silent && out.room() > 0) await out.send({ text: SLOW_LINE })
+      }
+    }
 
     // Text can come with a tool call in an early step ("looks like X..." + save_brand), so keep every step's text.
     // Once a step has asked its question, later steps only restate it, so they are dropped; near-duplicate
     // paragraphs are dropped too.
     const parts: string[] = []
-    for (const step of result.steps) {
+    for (const step of steps) {
       if (parts.some(p => p.trim().endsWith('?'))) break
       for (const para of step.text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)) {
         if (!parts.some(seen => similar(seen, para))) parts.push(para)
@@ -171,7 +217,12 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     // Proof asked on a finding: the links go out even if the model forgot them.
     if (finding && !kept.some(p => /https?:\/\//.test(p)) && findingLinks.length) kept.push(findingLinks.slice(0, 4).join('\n'))
     const lastSaid = [...turn.history].reverse().find(h => h.role === 'assistant')?.content ?? ''
-    const text = (await polish(env, { brand: brand?.name ?? null, user: userText, previous: lastSaid, parts: kept })).join('\n\n')
+    // The editor pass only when the budget has room for it; otherwise the unedited reply goes out.
+    const userSaid = [...turn.history.filter(h => h.role !== 'assistant').map(h => h.content), userText].join('\n')
+    const edited = left() >= POLISH_MIN_LEFT_MS
+      ? await polish(env, { brand: brand?.name ?? null, user: userText, previous: lastSaid, parts: kept, timeoutMs: Math.min(POLISH_MAX_MS, left() - 1_500) })
+      : kept
+    const text = unquoteInvented(edited, userSaid).join('\n\n')
     if (!text && !out.bubbles.length && !native.deferred.length) throw new Error('empty_model_reply')
     if (!turn.silent) {
       const threadReply = finding?.message_id ?? undefined
@@ -204,10 +255,7 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     }
 
     await logSends(db, workspaceId, turn, out)
-    await completeWithRetry(client, {
-      status: 'completed',
-      usage: { model: result.response.modelId, tokensIn: result.totalUsage.inputTokens, tokensOut: result.totalUsage.outputTokens },
-    })
+    await completeWithRetry(client, usage ? { status: 'completed', usage } : { status: 'completed' })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     await completeWithRetry(client, { status: 'failed', error: message.slice(0, 500) })
@@ -235,6 +283,23 @@ async function sendFindings(db: D1Database, out: Outbox, findings: { id: number;
 async function deliverPending(db: D1Database, workspaceId: string, out: Outbox) {
   const pending = await pendingFindings(db, workspaceId)
   await sendFindings(db, out, pending)
+}
+
+/** One small, tool-free reply on the fast model, for when the main call ran out of time. Null on failure. */
+async function quickReply(env: Env, system: string, history: ModelMessage[], prompt: string, ms: number): Promise<string | null> {
+  if (ms < 2_000) return null
+  try {
+    const result = await generateText({
+      model: chatModel(env, modelIds(env, 'tag')[0]!),
+      instructions: `${system}\n\nNo tools this time: reply in one or two short bubbles, react to what they said and ask at most one question.`,
+      messages: [...history, { role: 'user', content: prompt }],
+      abortSignal: AbortSignal.timeout(ms),
+    })
+    return result.text.trim() || null
+  } catch (error) {
+    console.warn('quick_reply_failed', error instanceof Error ? error.message.slice(0, 200) : error)
+    return null
+  }
 }
 
 /** True when two paragraphs share most of their words. */
