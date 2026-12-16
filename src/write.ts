@@ -7,7 +7,7 @@ import { json } from './llm'
 // The model writes the three lines from the evidence only; the code adds the counts and the link,
 // so every finding carries its source.
 
-export const EMOJI: Record<Kind, string> = {
+const EMOJI: Record<Kind, string> = {
   leak: '🚨',
   opening: '🎯',
   rival_heat: '🔥',

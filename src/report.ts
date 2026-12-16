@@ -10,14 +10,14 @@ import { ENGINE_LABEL } from './aeo'
 // Cards are images and can't hold tappable links, so a "receipts" bubble with the sources follows them.
 // Without Cards on the line (or if rendering fails) the same report goes out as three tidy bubbles.
 
-export type Slide = { title: string; body: string; slideNumber: number; totalSlides: number }
+type Slide = { title: string; body: string; slideNumber: number; totalSlides: number }
 export type Report = { slides: Slide[]; caption: string; fallback: string[]; receipts: string[]; findingIds: number[] }
 
 type Perception = Awaited<ReturnType<typeof perception>>
 type AiRow = { engine: string; question: string; named: string; url: string | null }
 
 /** Splits a finding body ("🚨 what\nwhy: …\ndo: …\nlink") into its parts. */
-export function parseFinding(body: string) {
+function parseFinding(body: string) {
   const lines = body.split('\n').map(l => l.trim()).filter(Boolean)
   const link = lines.find(l => /^https?:\/\//.test(l)) ?? null
   const why = lines.find(l => l.startsWith('why:'))?.slice(4).trim() ?? ''
@@ -29,7 +29,7 @@ export function parseFinding(body: string) {
 const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '0%')
 
 /** Pure: turns stored numbers into slides, fallback bubbles and receipts. */
-export function composeReport(brand: Brand, p: Perception, findings: Pick<FindingRow, 'id' | 'body'>[], ai: AiRow[], days: number): Report {
+function composeReport(brand: Brand, p: Perception, findings: Pick<FindingRow, 'id' | 'body'>[], ai: AiRow[], days: number): Report {
   const cards: { title: string; body: string }[] = []
   const total = p.mentions_about_you
   const pos = p.sentiment.positive ?? 0

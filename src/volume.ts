@@ -11,7 +11,7 @@ export const DAILY_CAP: Record<AlertMode, number> = { less: 1, urgent: 2, more: 
 /** Finding kinds worth an interruption, by mode. */
 const HOT = ['leak', 'sentiment_drop', 'rival_heat']
 const URGENT = [...HOT, 'opening', 'ai_gap', 'ai_rival_rise']
-export function interruptKinds(mode: string): Set<string> {
+function interruptKinds(mode: string): Set<string> {
   if (mode === 'less') return new Set(HOT)
   if (mode === 'more') return new Set([...URGENT, 'demand'])
   if (mode === 'urgent') return new Set(URGENT)
@@ -22,7 +22,7 @@ export function interruptKinds(mode: string): Set<string> {
 export const QUIET_FROM = 22
 export const QUIET_TO = 8
 /** The report goes out in this local hour. */
-export const REPORT_HOUR = 9
+const REPORT_HOUR = 9
 
 export function localTime(tz: string, now: Date): { hour: number; weekday: number } {
   try {

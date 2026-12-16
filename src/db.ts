@@ -207,12 +207,6 @@ export async function findingByMessage(db: D1Database, workspaceId: string, mess
   return db.prepare('SELECT * FROM finding WHERE workspace_id = ? AND message_id = ?').bind(workspaceId, messageId).first<FindingRow>()
 }
 
-export async function recentFindings(db: D1Database, workspaceId: string, limit = 5) {
-  return (
-    await db.prepare('SELECT * FROM finding WHERE workspace_id = ? AND delivered_at IS NOT NULL ORDER BY id DESC LIMIT ?').bind(workspaceId, limit).all<FindingRow>()
-  ).results
-}
-
 export async function dislikedKinds(db: D1Database, workspaceId: string): Promise<Record<string, number>> {
   const rows = await db
     .prepare("SELECT kind, count(*) AS n FROM finding WHERE workspace_id = ? AND rating < 0 AND created_at >= datetime('now', '-30 days') GROUP BY kind")

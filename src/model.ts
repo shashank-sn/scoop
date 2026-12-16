@@ -28,11 +28,6 @@ export function chatModel(env: Env, id: string) {
   return provider.chatModel(id)
 }
 
-/** The first model for a role. Kept for callers that don't need a fallback. */
-export function model(env: Env, role: Role = 'chat') {
-  return chatModel(env, modelIds(env, role)[0]!)
-}
-
 /** Runs `fn` with each model for the role until one succeeds. */
 export async function withFallback<T>(env: Env, role: Role, fn: (m: ReturnType<typeof chatModel>, id: string) => Promise<T>): Promise<T> {
   let last: unknown

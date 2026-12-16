@@ -5,7 +5,7 @@
 export type Bubble = { text: string; replyTo?: string; findingId?: number }
 
 /** Pause between bubbles in one turn, so they land as separate texts at a human pace, not a burst. */
-export const BUBBLE_GAP_MS = 1_400
+const BUBBLE_GAP_MS = 1_400
 
 export class Outbox {
   bubbles: Bubble[] = []
