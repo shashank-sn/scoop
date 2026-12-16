@@ -1,4 +1,4 @@
-import type { Brand } from './db'
+import { getWorkspace, type Brand } from './db'
 import type { Cluster, Kind } from './detect'
 import type { Env } from './env'
 import { json } from './llm'
@@ -49,12 +49,24 @@ export async function writeFindings(env: Env, brand: Brand, clusters: Cluster[],
     evidence: c.evidence.map(m => ({ title: m.title, source: hostOf(m.url), sentiment: m.sentiment, intent: m.intent })),
     ...(c.kind.startsWith('ai_') ? { note: 'mentions = number of AI answers checked; say how many of them name whom, e.g. "named in 4 of 6 answers"' } : {}),
   }))
+  const profile = (await getWorkspace(env.DB, brand.workspace_id).catch(() => null))?.profile ?? {}
+  const knows = [
+    profile.edge && `Their edge, in their words: ${profile.edge}.`,
+    profile.loses_to && `They lose deals to: ${profile.loses_to}.`,
+    profile.worries && `What keeps them up at night: ${profile.worries}.`,
+  ]
+    .filter(Boolean)
+    .join(' ')
   const ask = (role: 'tag' | 'write', timeoutMs?: number) => json<{ i: number; what: string; why: string; do: string }[]>(
     env,
     role,
     `You write findings for the team that runs ${brand.name}, which sells ${brand.sells ?? 'unknown'} to ${brand.buyer ?? 'unknown'}.
 The reader works at ${brand.name}. Actions are for them: marketing, product, support or sales moves by ${brand.name},
 never advice to a customer. A competitor's customers leaving is a chance for ${brand.name} to win them.
+${knows}
+Think like a patient long-term investor looking at a business: does this widen or dent their moat (their edge),
+cost them deals to the rival they lose to, or touch what they worry about? Say that in "why", with the number.
+Calm and exact; no jokes in findings.
 For each item write three short lines a founder reads on a phone:
 - what: what happened, in plain words, with the number of mentions. Under 90 characters.
 - why: why it matters to their buyer specifically. Under 90 characters.

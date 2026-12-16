@@ -8,7 +8,7 @@ const LIKE = new Set(['like', 'love', 'emphasize', '👍', '❤️', '‼️', '
 const DISLIKE = new Set(['dislike', 'laugh', '👎', '😂', '❓'])
 
 // Keiki POSTs one signed request per turn. Verify the raw body, answer 202,
-// and let waitUntil keep the Worker alive while the model answers.
+// and let waitUntil keep the Worker alive while the model answers (inside 30 s; scans are queue jobs).
 export async function keikiTurn(c: Context<{ Bindings: Env }>) {
   const signingSecret = c.env.KEIKI_SIGNING_SECRET
   if (!signingSecret) return c.json({ error: 'signing_secret_missing' }, 500)
@@ -26,13 +26,9 @@ export async function keikiTurn(c: Context<{ Bindings: Env }>) {
   c.executionCtx.waitUntil(ensureTick(c.env).catch(e => console.error('tick_seed_failed', e instanceof Error ? e.message : e)))
 
   if (request.kind === 'turn') {
-    // A queue consumer gets 15 minutes; waitUntil gets 30 seconds, too short for a first scan.
-    try {
-      await c.env.JOBS.send({ type: 'turn', turn: request.turn, turnToken: request.turnToken })
-    } catch (error) {
-      console.error('queue_send_failed', error instanceof Error ? error.message : error)
-      c.executionCtx.waitUntil(runTurn(request.turn, request.turnToken, c.env))
-    }
+    // Turns are short (scans run as their own queue jobs), so they run right here and never wait in
+    // line behind a scan. waitUntil gets 30 seconds after this response; runTurn keeps inside that.
+    c.executionCtx.waitUntil(runTurn(request.turn, request.turnToken, c.env))
   }
   // A tapback on a finding is relevance feedback: dislikes make that kind of finding rank lower.
   if (request.kind === 'reaction') {

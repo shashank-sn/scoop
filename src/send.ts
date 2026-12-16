@@ -4,8 +4,12 @@
 
 export type Bubble = { text: string; replyTo?: string; findingId?: number }
 
+/** Pause between bubbles in one turn, so they land as separate texts at a human pace, not a burst. */
+export const BUBBLE_GAP_MS = 1_400
+
 export class Outbox {
   bubbles: Bubble[] = []
+  private lastAt = 0
   constructor(
     private turnUrl: string,
     private token: string,
@@ -20,7 +24,10 @@ export class Outbox {
   /** Sends one bubble now. Returns its Keiki message id, or null when it was not sent. */
   async send(bubble: Bubble): Promise<string | null> {
     if (!bubble.text.trim() || this.room() <= 0) return null
+    const wait = this.lastAt + BUBBLE_GAP_MS - Date.now()
+    if (this.lastAt && wait > 0) await new Promise(r => setTimeout(r, wait))
     const n = this.bubbles.push(bubble)
+    this.lastAt = Date.now()
     const res = await fetch(`${this.turnUrl}/messages`, {
       method: 'POST',
       headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
@@ -31,8 +38,17 @@ export class Outbox {
       }),
     })
     const body: any = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(`message_delivery_failed:${body?.error ?? res.status}`)
+    if (!res.ok) {
+      this.lastAt = 0
+      throw new Error(`message_delivery_failed:${body?.error ?? res.status}`)
+    }
     return body?.messageId ?? body?.result?.messageId ?? null
+  }
+
+  /** Marks a bubble sent by another path (a card stack) so the pacing and the room count include it. */
+  sentElsewhere(label: string) {
+    this.bubbles.push({ text: label })
+    this.lastAt = Date.now()
   }
 
   /** A tapback on a message. Best effort: a channel without tapbacks is not an error. */

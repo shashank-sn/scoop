@@ -2,17 +2,21 @@ import { dynamicTool, jsonSchema } from 'ai'
 
 // Keiki's turn-scoped MCP server (turn.keiki.mcpUrl) carries the channel tools that the plain turn API
 // doesn't: native iMessage polls (ask_question) and image card carousels (render_cards, when the Cards
-// capability is installed on the agent). Scoop lists what this turn offers and hands only those two to
-// the model, with Keiki's own schemas, so nothing is faked: a tool the line can't do is simply absent.
+// capability is installed on the agent and a renderer is configured). The model gets ask_question with
+// Keiki's own schema; render_cards is called by code with numbers from the database, so a report card
+// can't carry a number the model made up. A tool the line can't do is simply absent.
 // Minimal streamable-HTTP JSON-RPC client; responses may be JSON or a short SSE stream.
 
 const WANTED = new Set(['ask_question', 'render_cards'])
+/** Tools the chat model may call itself. Card reports are built by code from stored numbers (src/report.ts). */
+const FOR_MODEL = new Set(['ask_question'])
 
 type McpTool = { name: string; description?: string; inputSchema?: any }
 
 export class KeikiMcp {
   private session: string | null = null
   private id = 0
+  private listed: Promise<McpTool[]> | null = null
   constructor(
     private url: string,
     private token: string,
@@ -46,7 +50,16 @@ export class KeikiMcp {
   }
 
   /** The channel tools this turn offers that Scoop uses. Empty when the server can't be reached. */
-  async tools(): Promise<McpTool[]> {
+  tools(): Promise<McpTool[]> {
+    this.listed ??= this.list()
+    return this.listed
+  }
+
+  async has(name: string) {
+    return (await this.tools()).some(t => t.name === name)
+  }
+
+  private async list(): Promise<McpTool[]> {
     try {
       await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'scoop', version: '0.2.0' } })
       const listed = await this.rpc('tools/list', {})
@@ -71,7 +84,7 @@ export class KeikiMcp {
 export async function channelTools(mcp: KeikiMcp) {
   const tools: Record<string, ReturnType<typeof dynamicTool>> = {}
   const deferred: { name: string; run: () => Promise<string> }[] = []
-  for (const t of await mcp.tools()) {
+  for (const t of (await mcp.tools()).filter(t => FOR_MODEL.has(t.name))) {
     tools[t.name] = dynamicTool({
       description: t.description ?? t.name,
       inputSchema: jsonSchema(t.inputSchema ?? { type: 'object' }),

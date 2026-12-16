@@ -7,28 +7,25 @@ import { tagMentions } from './tag'
 import { writeFindings } from './write'
 
 // One scan: search the hidden queries on the right sources, store new mentions, tag them, detect what
-// matters and write findings. The first scan reads a month back and runs in two waves so the first
-// finding reaches the phone in under half a minute: a fast wave (reddit only, short timeouts, one
-// finding), with everything else (news, web, X, AI answer engines) for the rest.
+// matters and write findings. A scan runs as two queue jobs, never inside a Keiki turn:
+// - fast: the first few searches (reddit first) with short timeouts, tagged and written on the fast
+//   model, for one finding. It lands in about 20 seconds.
+// - rest: the other searches and the AI answer engines, for the remaining findings.
+// Splitting keeps each job well under the Workers Free limit of 50 subrequests per invocation.
 
 export type Finding = { id: number; body: string; kind: string }
 export type ScanResult = { newMentions: number; tagged: number; findings: Finding[]; costUsd: number; errors: string[] }
+export type Phase = 'fast' | 'rest'
 type Step = { q: string; about: string; source: Source }
+type Found = RawMention & { about: string }
 
-export async function runScan(
-  env: Env,
-  brand: Brand,
-  opts: { first?: boolean; maxFindings?: number; onFinding?: (f: Finding) => Promise<void> } = {},
-): Promise<ScanResult> {
-  const db = env.DB
-  const first = opts.first ?? !brand.last_scan_at
-  const fresh: Fresh = first ? 'month' : 'day'
-  const sources = enabledSources(env)
-  const t0 = Date.now()
-  const lap = (label: string) => console.log(`scan ${brand.id} ${label} +${((Date.now() - t0) / 1000).toFixed(1)}s`)
-  const queries = await getQueries(db, brand.id)
-  const max = opts.maxFindings ?? (first ? 3 : 2)
+/** Searches in the fast phase. */
+export const FAST_STEPS = 8
+/** Searches in the rest phase; with up to 6 AI answer calls, tagging and writing it stays under 50. */
+export const REST_STEPS = 20
 
+/** The search plan for a brand, reddit first, so the fast phase reads the fastest source. */
+export function planFor(queries: { text: string; about: string }[], sources: Source[], first: boolean): Step[] {
   const plan: Step[] = []
   for (const query of queries) {
     const wanted: Source[] =
@@ -37,20 +34,27 @@ export async function runScan(
       : ['reddit']
     for (const source of wanted) if (sources.includes(source)) plan.push({ q: query.text, about: query.about, source })
   }
-  // AEO/GEO: on the first scan and then about once a day.
-  const aiDue = !brand.last_ai_at || Date.now() - Date.parse(`${brand.last_ai_at.replace(' ', 'T')}Z`) > 20 * 3_600_000
-  const aiQuestions = aiDue ? queries.filter(q => q.about === 'category').map(q => q.text) : []
-  // Keep one scan inside the Workers Free subrequest budget (50 per invocation).
-  plan.splice(aiQuestions.length ? 24 : 30)
+  return [...plan.filter(s => s.source === 'reddit'), ...plan.filter(s => s.source !== 'reddit')]
+}
 
-  const state = { costUsd: 0, calls: 0, errors: [] as string[], newMentions: 0, tagged: 0, findings: [] as Finding[], told: new Set<string>() }
-  const disliked = await dislikedKinds(db, brand.workspace_id)
+export async function runScan(env: Env, brand: Brand, opts: { phase: Phase; first: boolean; maxFindings?: number }): Promise<ScanResult> {
+  const db = env.DB
+  const { phase, first } = opts
+  const fresh: Fresh = first ? 'month' : 'day'
+  const t0 = Date.now()
+  const lap = (label: string) => console.log(`scan ${brand.id} ${phase} ${label} +${((Date.now() - t0) / 1000).toFixed(1)}s`)
+  const plan = planFor(await getQueries(db, brand.id), enabledSources(env), first)
+  const steps = phase === 'fast' ? plan.slice(0, FAST_STEPS) : plan.slice(FAST_STEPS, FAST_STEPS + REST_STEPS)
+  // AEO/GEO: in the rest phase, on the first scan and then about once a day.
+  const aiDue = phase === 'rest' && (!brand.last_ai_at || Date.now() - Date.parse(`${brand.last_ai_at.replace(' ', 'T')}Z`) > 20 * 3_600_000)
+  const aiQuestions = aiDue ? (await getQueries(db, brand.id)).filter(q => q.about === 'category').map(q => q.text) : []
+  const want = opts.maxFindings ?? (phase === 'fast' ? 1 : first ? 2 : 2)
 
-  type Found = RawMention & { about: string }
-  // Starts the searches at once; the caller awaits the result when it needs it.
-  const gather = async (steps: Step[], timeoutMs: number) => {
-    const found: Found[] = []
-    await pool(steps, 10, async step => {
+  const state = { costUsd: 0, calls: 0, errors: [] as string[], newMentions: 0, tagged: 0, findings: [] as Finding[] }
+  const found: Found[] = []
+  const timeoutMs = phase === 'fast' ? 12_000 : 30_000
+  const [, ai] = await Promise.all([
+    pool(steps, 10, async step => {
       try {
         const r = await search(env, step.source, step.q, fresh, timeoutMs)
         state.costUsd += r.costUsd
@@ -60,60 +64,37 @@ export async function runScan(
       } catch (error) {
         state.errors.push(`${step.source}:${error instanceof Error ? error.name : 'error'}`)
       }
-    })
-    lap(`searched ${steps.length}`)
-    return found
-  }
-  const digest = async (found: Found[], extra: Cluster[], want: number, fast = false) => {
-    if (want <= 0) return
-    state.newMentions += await store(db, brand, found)
-    state.tagged += await tagMentions(env, db, brand, await untagged(db, brand.id, 100))
-    lap(`tagged ${state.tagged}`)
-    const mentions = (await mentionsSince(db, brand.id, new Date(Date.now() - 60 * 86_400_000).toISOString())).filter(m => m.tagged)
-    let clusters = [...extra, ...detect(mentions, { now: new Date(), mode: first ? 'snapshot' : 'shift', disliked })].sort((a, b) => b.score - a.score)
-    clusters = (await unseen(db, brand.id, clusters)).filter(c => !state.told.has(c.about))
-    const written = await writeFindings(env, brand, clusters.slice(0, want), { fast })
-    lap(`wrote ${written.length}`)
-    for (const w of written) {
-      const row = await db
-        .prepare('INSERT OR IGNORE INTO finding (workspace_id, brand_id, key, kind, body, evidence) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
-        .bind(brand.workspace_id, brand.id, w.cluster.key, w.cluster.kind, w.body, JSON.stringify(w.cluster.evidence.map(e => e.id)))
-        .first<{ id: number }>()
-      if (!row) continue
-      const f = { id: row.id, body: w.body, kind: w.cluster.kind }
-      state.findings.push(f)
-      state.told.add(w.cluster.about)
-      await opts.onFinding?.(f)
-    }
-  }
-  const aeo = (timeoutMs: number) =>
+    }),
     aiQuestions.length
-      ? runAeo(env, brand, aiQuestions, timeoutMs).then(
+      ? runAeo(env, brand, aiQuestions, 35_000).then(
           r => ((state.costUsd += r.costUsd), (state.calls += r.calls), r),
           () => null,
         )
-      : Promise.resolve(null)
+      : Promise.resolve(null),
+  ])
+  lap(`searched ${steps.length}${aiQuestions.length ? ' + ai' : ''}`)
+  state.newMentions += await store(db, brand, found)
+  state.tagged += await tagMentions(env, db, brand, await untagged(db, brand.id, 100))
+  lap(`tagged ${state.tagged}`)
 
-  if (first && opts.onFinding) {
-    // Wave 1: the first six reddit searches with short timeouts, tagged and written on the fast model,
-    // for one finding. Everything else (news, web, X, the rest of reddit, AI answer engines) starts at
-    // the same time behind it, so wave 2 is mostly done by the time wave 1 lands.
-    const reddit = plan.filter(s => s.source === 'reddit')
-    const fastSteps = reddit.slice(0, 6)
-    const fastFound = gather(fastSteps, 10_000)
-    const restFound = gather(plan.filter(s => !fastSteps.includes(s)), 25_000)
-    const aiRun = aeo(30_000)
-    await digest(await fastFound, [], 1, true)
-    const [rest, ai] = await Promise.all([restFound, aiRun])
-    await digest(rest, ai?.answers ? await aeoClusters(db, brand) : [], max - state.findings.length)
-  } else {
-    const [found, ai] = await Promise.all([gather(plan, 55_000), aeo(80_000)])
-    await digest(found, ai?.answers ? await aeoClusters(db, brand) : [], max)
+  const disliked = await dislikedKinds(db, brand.workspace_id)
+  const mentions = (await mentionsSince(db, brand.id, new Date(Date.now() - 60 * 86_400_000).toISOString())).filter(m => m.tagged)
+  const extra: Cluster[] = ai?.answers ? await aeoClusters(db, brand) : []
+  let clusters = [...extra, ...detect(mentions, { now: new Date(), mode: first ? 'snapshot' : 'shift', disliked })].sort((a, b) => b.score - a.score)
+  clusters = await unseen(db, brand.id, clusters)
+  const written = await writeFindings(env, brand, clusters.slice(0, want), { fast: phase === 'fast' })
+  lap(`wrote ${written.length}`)
+  for (const w of written) {
+    const row = await db
+      .prepare('INSERT OR IGNORE INTO finding (workspace_id, brand_id, key, kind, body, evidence) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
+      .bind(brand.workspace_id, brand.id, w.cluster.key, w.cluster.kind, w.body, JSON.stringify(w.cluster.evidence.map(e => e.id)))
+      .first<{ id: number }>()
+    if (row) state.findings.push({ id: row.id, body: w.body, kind: w.cluster.kind })
   }
 
   await addUsage(db, brand.workspace_id, state.calls, state.costUsd)
-  await db.prepare("UPDATE brand SET last_scan_at = datetime('now') WHERE id = ?").bind(brand.id).run()
-  return { newMentions: state.newMentions, tagged: state.tagged, findings: state.findings, costUsd: state.costUsd, errors: state.errors }
+  if (phase === 'rest') await db.prepare("UPDATE brand SET last_scan_at = datetime('now') WHERE id = ?").bind(brand.id).run()
+  return state
 }
 
 async function store(db: D1Database, brand: Brand, found: (RawMention & { about: string })[]) {
@@ -152,3 +133,4 @@ async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>)
     }),
   )
 }
+

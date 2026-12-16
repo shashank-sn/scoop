@@ -1,10 +1,11 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import { getBrand, remember, saveBrand, setAlerts, type Brand } from './db'
+import { getBrand, getWorkspace, remember, resetWorkspace, saveBrand, saveProfile, setAlerts, setTz, type Brand } from './db'
 import type { Env } from './env'
 import { onboardingTools } from './onboard'
 import { perception, searchMentions } from './perceive'
-import { runScan } from './scan'
+import { startScan } from './cron'
+import { ALERT_MODES, DAILY_CAP, QUIET_FROM, QUIET_TO, validTz } from './volume'
 
 // The tools Scoop's chat model can call. Findings a scan produces are not written by the chat model:
 // they are queued on `brief` and sent as their own bubbles after the reply, with their links.
@@ -15,32 +16,41 @@ export type TurnState = {
   /** Sends a bubble now. Returns false when the turn has no room left (Keiki allows 3 per turn). */
   say: (text: string, findingId?: number) => Promise<boolean>
   onScanStart?: () => Promise<void>
+  /** Builds the card report from stored numbers and sends it (cards if the line has them, else bubbles). */
+  report?: (days: number) => Promise<string>
+  /** True once a report went out in this turn: it speaks for itself, so the model's text is dropped. */
+  reported?: boolean
+}
+
+/** What Scoop still doesn't know about them, in the order a person would ask. */
+export function onboardingGaps(o: { brand: Brand | null; profile: Record<string, string | undefined> }) {
+  const gaps: string[] = []
+  if (!o.profile.name) gaps.push('their name')
+  if (!o.brand) gaps.push('what the company does and its website')
+  if (!o.profile.edge) gaps.push('how they are better than their competitors (their edge)')
+  if (!o.profile.loses_to) gaps.push('who they lose deals to, and why')
+  if (!o.profile.worries) gaps.push('what keeps them up at night about the market')
+  return gaps
 }
 
 const ON_IT = [
-  'on it. reading the last month of reddit, news, X and what AI answer engines say about you. first one lands in under half a minute',
-  'on it, scanning now. findings come in one at a time',
+  "ok i'm in. reading a month of reddit, news, X and what the AI answer engines say about you. first one lands in under half a minute",
+  'say less. scanning now, findings come in one at a time',
 ]
 
 export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
   const brand = () => getBrand(env.DB, workspaceId)
   const needBrand = 'No brand set up yet. Ask what they are building, or for their site.'
 
+  // The scan never runs inside the turn: it goes on the queue and its findings arrive as their own texts.
   const scan = async (b: Brand) => {
     await state.onScanStart?.()
     await state.say(ON_IT[b.last_scan_at ? 1 : 0]!)
-    const result = await runScan(env, b, {
-      onFinding: async f => {
-        if (await state.say(f.body, f.id)) state.sent++
-      },
-    })
-    const held = result.findings.length - state.sent
+    await startScan(env, b.id, !b.last_scan_at)
+    state.sent++
     return {
-      findings_already_sent_to_them: state.sent,
-      held_for_next_message: held,
-      note: state.sent
-        ? 'The findings are already on their phone as separate bubbles. Do not repeat, count or summarize them. Reply with an empty message, or at most one short question if nothing has been asked yet.'
-        : 'Nothing worth their time right now. Say so in one line and that you will text when something moves.',
+      scan_started: true,
+      note: 'Your "on it" text is already on their phone, and each finding arrives as its own text within a minute. Write nothing more: no count, no summary, no promise.',
     }
   }
 
@@ -58,9 +68,23 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
         brand_terms: z.array(z.string()).describe('1-2 extra search phrases that find talk about this brand and not other meanings of the word, like "Linear app" for Linear'),
         buyer_problems: z.array(z.string()).describe('2-3 short phrases their buyers type when looking for a fix, like "best invoicing app for freelancers"'),
         confirmed: z.boolean(),
+        start_now: z.boolean().optional().describe('true only if they asked to skip the questions and start watching now'),
       }),
       execute: async input => {
         const before = await brand()
+        if (input.confirmed && !input.start_now) {
+          const ws = await getWorkspace(env.DB, workspaceId)
+          const gaps = onboardingGaps({ brand: before ?? ({} as Brand), profile: ws?.profile ?? {} }).filter(g => !g.startsWith('their name'))
+          if (gaps.length >= 2) {
+            input.confirmed = false
+            const saved = await saveBrand(env.DB, workspaceId, { ...input, brandTerms: input.brand_terms, buyerProblems: input.buyer_problems })
+            return {
+              saved: !!saved,
+              scanned: false,
+              note: `Saved as a draft. You don't know them well enough to start watching yet. Still missing: ${gaps.join('; ')}. Ask about the first one, one casual question. If they want to skip, call again with start_now=true.`,
+            }
+          }
+        }
         const saved = await saveBrand(env.DB, workspaceId, {
           name: input.name,
           url: input.url,
@@ -147,6 +171,41 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
         return 'fixed'
       },
     }),
+    save_profile: tool({
+      description:
+        'Save what you learn about them while getting to know them: their name, role, their edge over competitors, who they lose deals to, what keeps them up at night, and your one-line read of their ideal customer (icp). Call it every time they tell you one of these.',
+      inputSchema: z.object({
+        name: z.string().optional(),
+        role: z.string().optional(),
+        edge: z.string().optional().describe('how they say they are better than competitors, in their words'),
+        loses_to: z.string().optional().describe('who they lose deals to and why'),
+        worries: z.string().optional().describe('what keeps them up at night'),
+        icp: z.string().optional().describe('your read of their ideal customer, one line'),
+      }),
+      execute: async patch => {
+        const profile = await saveProfile(env.DB, workspaceId, patch)
+        const gaps = onboardingGaps({ brand: await brand(), profile })
+        return { saved: true, still_unknown: gaps, note: 'If you already wrote your reply, stop. Otherwise one short reaction and at most one question.' }
+      },
+    }),
+    send_report: tool({
+      description:
+        'Send the report: a swipeable card stack (or tidy bubbles if cards are not on this line) with mention counts, sentiment, share of voice, top findings, AI answer visibility and the play for the week, plus a receipts bubble with links. Use when they ask for a report, recap, summary or "the numbers".',
+      inputSchema: z.object({ days: z.number().int().min(1).max(30).default(7) }),
+      execute: async ({ days }) => {
+        if (!(await brand())) return needBrand
+        if (!state.report) return 'Reports are not available in this turn.'
+        return state.report(days)
+      },
+    }),
+    start_over: tool({
+      description: 'Forget their business and everything learned about it, to start fresh. Only when they say "start over", "/new" or "reset".',
+      inputSchema: z.object({}),
+      execute: async () => {
+        await resetWorkspace(env.DB, workspaceId)
+        return 'Wiped. Greet them like it is the first time and ask who they are and what they are building.'
+      },
+    }),
     remember: tool({
       description: 'Keep something they told you for later: their name, role, goals, how they like updates, a rival to ignore.',
       inputSchema: z.object({ note: z.string().max(200) }),
@@ -156,11 +215,13 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
       },
     }),
     set_alerts: tool({
-      description: 'How often Scoop texts first: urgent (only when something needs action), daily, weekly, or off.',
-      inputSchema: z.object({ mode: z.enum(['urgent', 'daily', 'weekly', 'off']) }),
-      execute: async ({ mode }) => {
-        await setAlerts(env.DB, workspaceId, mode)
-        return `alerts set to ${mode}`
+      description: `How often Scoop texts first. less: only the hottest stuff, at most ${DAILY_CAP.less} a day. urgent (default): when something needs a decision, at most ${DAILY_CAP.urgent} a day. more: also buyer-demand moments, at most ${DAILY_CAP.more} a day. daily: no interruptions, a card report every morning. weekly: Monday report only. off: never text first. Map "text me less" to less, "more" to more. Pass tz (IANA, like America/New_York) when they say where they are. Never texts first between ${QUIET_FROM}:00 and ${QUIET_TO}:00 their time.`,
+      inputSchema: z.object({ mode: z.enum(ALERT_MODES as [string, ...string[]]).optional(), tz: z.string().optional() }),
+      execute: async ({ mode, tz }) => {
+        if (mode) await setAlerts(env.DB, workspaceId, mode)
+        if (tz && validTz(tz)) await setTz(env.DB, workspaceId, tz)
+        const ws = await getWorkspace(env.DB, workspaceId)
+        return { alerts: ws?.alerts, cap_per_day: DAILY_CAP[(ws?.alerts ?? 'urgent') as keyof typeof DAILY_CAP], quiet_hours: `${QUIET_FROM}:00-${QUIET_TO}:00`, tz: ws?.tz }
       },
     }),
   }
