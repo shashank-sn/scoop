@@ -22,6 +22,7 @@ export type Env = {
 
 export type Job =
   | { type: 'turn'; turn: import('@onkeiki/channels').KeikiTurn; turnToken: string }
-  | { type: 'scan'; brandId: number }
+  /** One phase of a scan (src/scan.ts). asked: the user asked for it, so results go out right away. */
+  | { type: 'scan'; brandId: number; phase?: 'fast' | 'rest'; first?: boolean; asked?: boolean }
   /** One link of the background chain (src/tick.ts). */
   | { type: 'tick'; token: string }

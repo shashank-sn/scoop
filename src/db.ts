@@ -1,3 +1,4 @@
+import { guessTz } from './volume'
 import type { TaggedMention } from './detect'
 
 export type Brand = {
@@ -19,9 +20,54 @@ export async function ensureWorkspace(db: D1Database, id: string, agentId: strin
   await db.prepare('INSERT INTO workspace (id, agent_id) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET agent_id = excluded.agent_id').bind(id, agentId).run()
 }
 
-export async function getWorkspace(db: D1Database, id: string) {
-  const row = await db.prepare('SELECT id, agent_id, alerts, notes FROM workspace WHERE id = ?').bind(id).first<{ id: string; agent_id: string; alerts: string; notes: string }>()
-  return row ? { ...row, notes: JSON.parse(row.notes || '[]') as string[] } : null
+export type Profile = {
+  name?: string
+  role?: string
+  edge?: string
+  loses_to?: string
+  worries?: string
+  icp?: string
+  [k: string]: string | undefined
+}
+
+export type Workspace = { id: string; agent_id: string; alerts: string; notes: string[]; profile: Profile; tz: string }
+
+export async function getWorkspace(db: D1Database, id: string): Promise<Workspace | null> {
+  const row = await db
+    .prepare('SELECT id, agent_id, alerts, notes, profile, tz FROM workspace WHERE id = ?')
+    .bind(id)
+    .first<{ id: string; agent_id: string; alerts: string; notes: string; profile: string; tz: string | null }>()
+  if (!row) return null
+  return { ...row, notes: JSON.parse(row.notes || '[]'), profile: JSON.parse(row.profile || '{}'), tz: row.tz || guessTz(row.id) }
+}
+
+/** Merges what they told Scoop into their profile. Empty values are ignored. */
+export async function saveProfile(db: D1Database, id: string, patch: Profile) {
+  const ws = await getWorkspace(db, id)
+  const next = { ...(ws?.profile ?? {}) }
+  for (const [k, v] of Object.entries(patch)) if (v && v.trim()) next[k] = v.trim().slice(0, 300)
+  await db.prepare('UPDATE workspace SET profile = ? WHERE id = ?').bind(JSON.stringify(next), id).run()
+  return next
+}
+
+export async function setTz(db: D1Database, id: string, tz: string) {
+  await db.prepare('UPDATE workspace SET tz = ? WHERE id = ?').bind(tz, id).run()
+}
+
+export async function logNotice(db: D1Database, workspaceId: string, kind: 'alert' | 'report', result: string) {
+  await db.prepare('INSERT INTO notice (workspace_id, kind, result) VALUES (?, ?, ?)').bind(workspaceId, kind, result.slice(0, 200)).run()
+}
+
+/** Proactive texts of this kind in the last `hours`, and hours since the latest one. */
+export async function noticeStats(db: D1Database, workspaceId: string, kind: 'alert' | 'report', hours = 24) {
+  const row = await db
+    .prepare(
+      `SELECT sum(sent_at >= datetime('now', ?)) AS recent, (julianday('now') - julianday(max(sent_at))) * 24 AS since
+       FROM notice WHERE workspace_id = ? AND kind = ?`,
+    )
+    .bind(`-${hours} hours`, workspaceId, kind)
+    .first<{ recent: number | null; since: number | null }>()
+  return { recent: row?.recent ?? 0, hoursSinceLast: row?.since ?? null }
 }
 
 export async function remember(db: D1Database, id: string, note: string) {
@@ -168,4 +214,27 @@ function dedupe(items: string[]) {
 function isoish(s: string) {
   // D1 datetime('now') has no T or Z
   return /T/.test(s) ? s : `${s.replace(' ', 'T')}Z`
+}
+
+/** Forgets everything about a workspace's business (start over, or a new Keiki conversation). True if there was anything. */
+export async function resetWorkspace(db: D1Database, id: string) {
+  const ws = await db.prepare('SELECT profile, notes FROM workspace WHERE id = ?').bind(id).first<{ profile: string; notes: string }>()
+  const brands = (await db.prepare('SELECT id FROM brand WHERE workspace_id = ?').bind(id).all<{ id: number }>()).results
+  const had = brands.length > 0 || (ws?.profile ?? '{}') !== '{}' || (ws?.notes ?? '[]') !== '[]'
+  if (!had) return false
+  const ids = brands.map(b => b.id)
+  const inList = ids.map(() => '?').join(',')
+  await db.batch([
+    ...(ids.length
+      ? [
+          db.prepare(`DELETE FROM query WHERE brand_id IN (${inList})`).bind(...ids),
+          db.prepare(`DELETE FROM ai_answer WHERE brand_id IN (${inList})`).bind(...ids),
+          db.prepare(`DELETE FROM brand WHERE id IN (${inList})`).bind(...ids),
+        ]
+      : []),
+    db.prepare('DELETE FROM mention WHERE workspace_id = ?').bind(id),
+    db.prepare('DELETE FROM finding WHERE workspace_id = ?').bind(id),
+    db.prepare("UPDATE workspace SET profile = '{}', notes = '[]', alerts = 'urgent' WHERE id = ?").bind(id),
+  ])
+  return true
 }

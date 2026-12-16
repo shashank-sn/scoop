@@ -1,16 +1,21 @@
 import { completeWithRetry, createTurnClient, keikiMessagesPrompt, type KeikiTurn } from '@onkeiki/channels'
 import { generateText, isStepCount, type ModelMessage } from 'ai'
-import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, markDelivered, pendingFindings } from './db'
+import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, markDelivered, pendingFindings, resetWorkspace } from './db'
 import type { Env } from './env'
 import { withFallback } from './model'
 import { prefetchSite, siteContext } from './onboard'
 import { instructions } from './persona'
 import { channelTools, KeikiMcp } from './mcp'
 import { Outbox, toBubbles } from './send'
-import { scoopTools, type TurnState } from './tools'
+import { onboardingGaps, scoopTools, type TurnState } from './tools'
+import { REPORT_NOTE } from './cron'
+import { buildReport, sendReport } from './report'
 
 // One Keiki turn. Order of bubbles: the model's reply, then any findings (from a scan in this turn,
 // or queued by a background scan), each as its own bubble so a tapback or threaded reply lands on one finding.
+/** Model time per turn. Turns run in waitUntil (30 s after the response), so this leaves room to send. */
+const TURN_MODEL_MS = 20_000
+
 export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Promise<void> {
   const client = createTurnClient({ turnUrl: turn.keiki.turnUrl, turnToken })
   const out = new Outbox(turn.keiki.turnUrl, turnToken, turn.turnId)
@@ -19,10 +24,23 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
   try {
     await ensureWorkspace(db, workspaceId, turn.agentId)
     const userMessages = turn.messages.filter(m => !m.silent)
+    const mcp = new KeikiMcp(turn.keiki.mcpUrl, turnToken)
 
-    // A notice from our own sweep (no user text): deliver what is queued and stop. No model call.
+    // A new Keiki conversation (no history) starts from scratch, even if this contact set Scoop up before.
+    if (userMessages.length && !turn.history.length) {
+      if (await resetWorkspace(db, workspaceId)) console.log('fresh_conversation_reset', workspaceId)
+    }
+
+    // A notice from our own jobs (no user text): the morning report, or findings. No model call.
     if (!userMessages.length) {
-      await deliverPending(db, workspaceId, out)
+      const note = turn.messages.map(m => m.text).join(' ')
+      const brand = await getBrand(db, workspaceId)
+      if (note.includes(REPORT_NOTE) && brand) {
+        const ws = await getWorkspace(db, workspaceId)
+        await sendReport(env, out, mcp, await buildReport(env, brand, ws?.alerts === 'daily' ? 2 : 7))
+      } else {
+        await deliverPending(db, workspaceId, out)
+      }
       await completeWithRetry(client, { status: 'completed' })
       return
     }
@@ -33,6 +51,17 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     const context: string[] = []
     const ws = await getWorkspace(db, workspaceId)
     if (ws?.notes.length) context.push(`Things they asked you to remember:\n${ws.notes.join('\n')}`)
+    const profile = ws?.profile ?? {}
+    const known = Object.entries(profile).filter(([, v]) => v)
+    if (known.length) context.push(`What they told you about themselves: ${known.map(([k, v]) => `${k}: ${v}`).join('; ')}`)
+    if (!brand?.confirmed) {
+      const gaps = onboardingGaps({ brand, profile })
+      context.push(
+        gaps.length
+          ? `You are getting to know them, like a person would on a first call. Still unknown: ${gaps.join('; ')}. React to what they just said first, then ask about ONE of these, casually. Don't ask for a link out of nowhere: ask what they're building, and the site comes up naturally.`
+          : `You know them now. Play back their ideal customer and edge in your own words in one or two lines, ask if you got it, and when they agree call save_brand with confirmed=true.`,
+      )
+    }
     if (brand) {
       context.push(
         `What you know about them: ${brand.name}${brand.url ? ` (${brand.url})` : ''} sells ${brand.sells}. Buyer: ${brand.buyer}. ` +
@@ -45,12 +74,14 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     // A threaded reply or tapback-style "1"/"proof" on a finding: give the model that finding and its sources.
     const replyTo = userMessages.find(m => m.replyTo?.messageId)?.replyTo?.messageId
     const finding = replyTo ? await findingByMessage(db, workspaceId, replyTo) : null
+    const findingLinks: string[] = []
     if (finding) {
       const ids: number[] = JSON.parse(finding.evidence)
       const rows = ids.length
         ? (await db.prepare(`SELECT title, url FROM mention WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all<{ title: string; url: string }>()).results
         : []
       const sources = rows.length ? rows.map(r => `${r.title} ${r.url}`).join('\n') : 'the link in the finding (it came from AI answer engines)'
+      findingLinks.push(...(rows.length ? rows.map(r => r.url) : (finding.body.match(/https?:\/\/\S+/g) ?? [])))
       context.push(`They are replying to this finding you sent:\n${finding.body}\nIts sources:\n${sources}`)
     }
     const site = await prefetchSite(userText)
@@ -74,9 +105,20 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
         if (lastIn) await out.react(lastIn, 'like')
         await client.typing()
       },
+      report: async days => {
+        const b = await getBrand(db, workspaceId)
+        if (!b) return 'No brand yet.'
+        const how = await sendReport(env, out, mcp, await buildReport(env, b, days))
+        if (how !== 'none') state.reported = true
+        return how === 'cards'
+          ? 'The card stack and a receipts bubble with links are on their phone. Reply with nothing, or one short line that does not repeat any number.'
+          : how === 'text'
+            ? 'The report went out as text bubbles with a receipts bubble. Reply with nothing.'
+            : 'No room left in this turn. Ask them to text "report" again.'
+      },
     }
-    // Native iMessage polls and card carousels, when Keiki offers them on this turn.
-    const native = await channelTools(new KeikiMcp(turn.keiki.mcpUrl, turnToken))
+    // Native iMessage polls, when Keiki offers them on this turn; render_cards is used by the report.
+    const native = await channelTools(mcp)
     if (Object.keys(native.tools).length) context.push(`Native iMessage tools on this line: ${Object.keys(native.tools).join(', ')}.`)
     const result = await withFallback(env, 'chat', m => generateText({
       model: m,
@@ -84,17 +126,31 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
       messages: [...history, { role: 'user', content: keikiMessagesPrompt(turn.messages) }],
       tools: { ...scoopTools(env, workspaceId, state), ...native.tools },
       stopWhen: isStepCount(6),
-      abortSignal: AbortSignal.timeout(Math.max(1_000, Date.parse(turn.deadline) - Date.now() - 5_000)),
+      // Turns run in waitUntil, which Cloudflare cuts 30 s after the response: keep the model well inside it.
+      abortSignal: AbortSignal.timeout(Math.max(1_000, Math.min(TURN_MODEL_MS, Date.parse(turn.deadline) - Date.now() - 5_000))),
     }))
 
     // Text can come with a tool call in an early step ("looks like X..." + save_brand), so keep every step's text.
+    // Once a step has asked its question, later steps only restate it, so they are dropped; near-duplicate
+    // paragraphs are dropped too.
     const parts: string[] = []
     for (const step of result.steps) {
+      if (parts.some(p => p.trim().endsWith('?'))) break
       for (const para of step.text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)) {
-        if (!parts.some(seen => seen.toLowerCase() === para.toLowerCase())) parts.push(para)
+        if (!parts.some(seen => similar(seen, para))) parts.push(para)
       }
     }
-    const text = parts.join('\n\n')
+    // After a scan starts, its "on it" text has said it all: drop stray emoji or filler the model adds.
+    // A report sent in this turn speaks for itself too. Placeholders like "(silent)" never go out.
+    const real = parts.filter(p => !/^[*_\s]*[([]?\s*(silent|no reply|nothing|empty)\s*[)\]]?[*_\s.]*$/i.test(p))
+    const kept = state.reported
+      ? []
+      : state.sent
+        ? real.filter(p => p.replace(/[^a-z]/gi, '').length >= 25 && !/scan|on it|finding/i.test(p))
+        : real
+    // Proof asked on a finding: the links go out even if the model forgot them.
+    if (finding && !kept.some(p => /https?:\/\//.test(p)) && findingLinks.length) kept.push(findingLinks.slice(0, 4).join('\n'))
+    const text = kept.join('\n\n')
     if (!text && !out.bubbles.length && !native.deferred.length) throw new Error('empty_model_reply')
     if (!turn.silent) {
       const threadReply = finding?.message_id ?? undefined
@@ -117,20 +173,36 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
   }
 }
 
-/** One bubble per finding while there is room; the rest share the last bubble. */
+/** One bubble per finding while there is room; the rest share the last bubble, on single line breaks. */
 async function sendFindings(db: D1Database, out: Outbox, findings: { id: number; body: string }[]) {
   const room = out.room()
   if (!room || !findings.length) return
   const solo = findings.length <= room ? findings : findings.slice(0, room - 1)
-  for (const f of solo) await markDelivered(db, f.id, await out.send({ text: f.body, findingId: f.id }))
-  const rest = findings.slice(solo.length)
-  if (rest.length) {
-    const id = await out.send({ text: rest.map(f => f.body).join('\n\n') })
-    for (const f of rest) await markDelivered(db, f.id, id)
+  try {
+    for (const f of solo) await markDelivered(db, f.id, await out.send({ text: f.body, findingId: f.id }))
+    const rest = findings.slice(solo.length)
+    if (rest.length) {
+      const id = await out.send({ text: rest.map(f => f.body).join('\n') })
+      for (const f of rest) await markDelivered(db, f.id, id)
+    }
+  } catch (error) {
+    // The line refused (they owe a reply): what didn't go out waits for their next text.
+    console.warn('findings_held', error instanceof Error ? error.message : error)
   }
 }
 
 async function deliverPending(db: D1Database, workspaceId: string, out: Outbox) {
   const pending = await pendingFindings(db, workspaceId)
   await sendFindings(db, out, pending)
+}
+
+/** True when two paragraphs share most of their words. */
+export function similar(a: string, b: string) {
+  const words = (t: string) => new Set(t.toLowerCase().match(/[a-z0-9']+/g) ?? [])
+  const wa = words(a)
+  const wb = words(b)
+  if (!wa.size || !wb.size) return a.trim().toLowerCase() === b.trim().toLowerCase()
+  let shared = 0
+  for (const w of wa) if (wb.has(w)) shared++
+  return shared / Math.min(wa.size, wb.size) > 0.6
 }
