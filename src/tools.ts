@@ -4,7 +4,7 @@ import { getBrand, getWorkspace, remember, resetWorkspace, saveBrand, saveProfil
 import type { Env } from './env'
 import { onboardingTools } from './onboard'
 import { perception, searchMentions } from './perceive'
-import { startScan } from './cron'
+import { startScan, warmScan } from './cron'
 import { ALERT_MODES, DAILY_CAP, QUIET_FROM, QUIET_TO, validTz } from './volume'
 
 // The tools Scoop's chat model can call. Findings a scan produces are not written by the chat model:
@@ -18,6 +18,8 @@ export type TurnState = {
   onScanStart?: () => Promise<void>
   /** Builds the card report from stored numbers and sends it (cards if the line has them, else bubbles). */
   report?: (days: number) => Promise<string>
+  /** Set when this turn started a scan: the turn waits briefly for its first finding. */
+  scan?: { brandId: number; since: string }
   /** True once a report went out in this turn: it speaks for itself, so the model's text is dropped. */
   reported?: boolean
 }
@@ -34,7 +36,7 @@ export function onboardingGaps(o: { brand: Brand | null; profile: Record<string,
 }
 
 const ON_IT = [
-  "ok i'm in. reading a month of reddit, news, X and what the AI answer engines say about you. first one lands in under half a minute",
+  "ok i'm in. reading a month of reddit, news, X and what the AI answer engines say about you. first find in a few seconds, the rest as they land",
   'say less. scanning now, findings come in one at a time',
 ]
 
@@ -46,8 +48,10 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
   const scan = async (b: Brand) => {
     await state.onScanStart?.()
     await state.say(ON_IT[b.last_scan_at ? 1 : 0]!)
+    const since = new Date().toISOString().replace('T', ' ').slice(0, 19)
     await startScan(env, b.id, !b.last_scan_at)
     state.sent++
+    state.scan = { brandId: b.id, since }
     return {
       scan_started: true,
       note: 'Your "on it" text is already on their phone, and each finding arrives as its own text within a minute. Write nothing more: no count, no summary, no promise.',
@@ -78,6 +82,7 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
           if (gaps.length >= 2) {
             input.confirmed = false
             const saved = await saveBrand(env.DB, workspaceId, { ...input, brandTerms: input.brand_terms, buyerProblems: input.buyer_problems })
+            if (!before || before.name !== saved.name) await warmScan(env, saved.id)
             return {
               saved: !!saved,
               scanned: false,
@@ -95,6 +100,8 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
           brandTerms: input.brand_terms,
           buyerProblems: input.buyer_problems,
         })
+        // While they answer the get-to-know-you questions, search ahead so the first finding is instant.
+        if (!input.confirmed && (!before || before.name !== saved.name)) await warmScan(env, saved.id)
         const firstConfirm = input.confirmed && !(before?.confirmed && before.name === saved.name && before.last_scan_at)
         if (!firstConfirm) return { saved: true, scanned: false }
         return { saved: true, scanned: true, ...(await scan({ ...saved, confirmed: 1 })) }

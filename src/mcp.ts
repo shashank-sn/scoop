@@ -81,10 +81,11 @@ export class KeikiMcp {
  * AI SDK tools for whatever native channel tools this turn has. Calls are queued, not run: a poll or a
  * card stack must land after the text that introduces it, so the turn runs `deferred` after its bubbles.
  */
-export async function channelTools(mcp: KeikiMcp) {
+export async function channelTools(mcp: KeikiMcp, opts: { polls: boolean }) {
   const tools: Record<string, ReturnType<typeof dynamicTool>> = {}
   const deferred: { name: string; run: () => Promise<string> }[] = []
-  for (const t of (await mcp.tools()).filter(t => FOR_MODEL.has(t.name))) {
+  // Polls are off unless SCOOP_POLLS=on: Keiki lists ask_question on the shared line, but it doesn't render there.
+  for (const t of (await mcp.tools()).filter(t => FOR_MODEL.has(t.name) && (t.name !== 'ask_question' || opts.polls))) {
     tools[t.name] = dynamicTool({
       description: t.description ?? t.name,
       inputSchema: jsonSchema(t.inputSchema ?? { type: 'object' }),

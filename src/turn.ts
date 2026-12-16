@@ -1,6 +1,6 @@
 import { completeWithRetry, createTurnClient, keikiMessagesPrompt, type KeikiTurn } from '@onkeiki/channels'
 import { generateText, isStepCount, type ModelMessage } from 'ai'
-import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, markDelivered, pendingFindings, resetWorkspace } from './db'
+import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, resetWorkspace } from './db'
 import type { Env } from './env'
 import { withFallback } from './model'
 import { prefetchSite, siteContext } from './onboard'
@@ -15,6 +15,8 @@ import { buildReport, sendReport } from './report'
 // or queued by a background scan), each as its own bubble so a tapback or threaded reply lands on one finding.
 /** Model time per turn. Turns run in waitUntil (30 s after the response), so this leaves room to send. */
 const TURN_MODEL_MS = 20_000
+/** A turn that started a scan waits for its first finding until this long after the turn began. */
+const TURN_WAIT_MS = 25_000
 
 export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Promise<void> {
   const client = createTurnClient({ turnUrl: turn.keiki.turnUrl, turnToken })
@@ -33,6 +35,13 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
 
     // A notice from our own jobs (no user text): the morning report, or findings. No model call.
     if (!userMessages.length) {
+      // A held-back notice turn (Keiki Tests, steered turns) shows nobody anything: keep the findings
+      // pending so they go out with the next reply instead of vanishing.
+      if (turn.heldBack) {
+        await logNotice(db, workspaceId, 'send', JSON.stringify({ turn: turn.turnId, notice: true, heldBack: true, sent: 0, why: 'held_back_notice_turn' }))
+        await completeWithRetry(client, { status: 'completed' })
+        return
+      }
       const note = turn.messages.map(m => m.text).join(' ')
       const brand = await getBrand(db, workspaceId)
       if (note.includes(REPORT_NOTE) && brand) {
@@ -41,10 +50,12 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
       } else {
         await deliverPending(db, workspaceId, out)
       }
+      await logSends(db, workspaceId, turn, out)
       await completeWithRetry(client, { status: 'completed' })
       return
     }
 
+    const turnStart = Date.now()
     await client.typing()
     const userText = userMessages.map(m => m.text).join('\n')
     const brand = await getBrand(db, workspaceId)
@@ -118,7 +129,7 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
       },
     }
     // Native iMessage polls, when Keiki offers them on this turn; render_cards is used by the report.
-    const native = await channelTools(mcp)
+    const native = await channelTools(mcp, { polls: env.SCOOP_POLLS === 'on' })
     if (Object.keys(native.tools).length) context.push(`Native iMessage tools on this line: ${Object.keys(native.tools).join(', ')}.`)
     const result = await withFallback(env, 'chat', m => generateText({
       model: m,
@@ -141,6 +152,10 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
       }
     }
     // After a scan starts, its "on it" text has said it all: drop stray emoji or filler the model adds.
+    // Never mention a poll that isn't being sent.
+    if (!native.deferred.some(d => d.name === 'ask_question')) {
+      for (let i = 0; i < parts.length; i++) parts[i] = parts[i]!.split(/(?<=[.!?])\s+/).filter(x => !/\bpolls?\b/i.test(x)).join(' ').trim()
+    }
     // A report sent in this turn speaks for itself too. Placeholders like "(silent)" never go out.
     const real = parts.filter(p => !/^[*_\s]*[([]?\s*(silent|no reply|nothing|empty)\s*[)\]]?[*_\s.]*$/i.test(p))
     const kept = state.reported
@@ -159,10 +174,23 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
       if (text && replyRoom > 0) for (const bubble of toBubbles(text, replyRoom)) await out.send({ text: bubble, replyTo: threadReply })
       // Polls and card stacks go last, so they arrive under the text that sets them up.
       out.bubbles.push(...native.deferred.map(d => ({ text: `[${d.name}]` })))
-      if (out.room() > 0 && !state.sent) await deliverPending(db, workspaceId, out)
+      if (state.scan) {
+        // The scan runs as a queue job; hold this turn open briefly so its first finding arrives in this
+        // reply (the only path Keiki Tests can show). Anything later is texted by a notice, or waits for
+        // their next message.
+        while (out.room() > 0 && Date.now() - turnStart < TURN_WAIT_MS) {
+          const ready = await pendingSince(db, state.scan.brandId, state.scan.since)
+          if (ready.length) {
+            await sendFindings(db, out, ready.slice(0, out.room()))
+            break
+          }
+          await new Promise(r => setTimeout(r, 1_000))
+        }
+      } else if (out.room() > 0) await deliverPending(db, workspaceId, out)
       for (const d of native.deferred) await d.run().catch(error => console.warn('native_failed', d.name, error instanceof Error ? error.message : error))
     }
 
+    await logSends(db, workspaceId, turn, out)
     await completeWithRetry(client, {
       status: 'completed',
       usage: { model: result.response.modelId, tokensIn: result.totalUsage.inputTokens, tokensOut: result.totalUsage.outputTokens },
@@ -205,4 +233,17 @@ export function similar(a: string, b: string) {
   let shared = 0
   for (const w of wa) if (wb.has(w)) shared++
   return shared / Math.min(wa.size, wb.size) > 0.6
+}
+
+/** One debug row per turn: how many bubbles, and whether Keiki held them or delivered them. */
+async function logSends(db: D1Database, workspaceId: string, turn: KeikiTurn, out: Outbox) {
+  if (!out.results.length) return
+  const held = out.results.filter(r => r.held).length
+  const errors = out.results.filter(r => r.error).map(r => r.error)
+  await logNotice(
+    db,
+    workspaceId,
+    'send',
+    JSON.stringify({ turn: turn.turnId, notice: !turn.messages.some(m => !m.silent), heldBack: turn.heldBack, sent: out.results.length, held, ids: out.results.filter(r => r.id).length, errors }),
+  ).catch(() => undefined)
 }

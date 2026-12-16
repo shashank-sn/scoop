@@ -199,6 +199,7 @@ if (!guess.length) fail('no guess')
 if (guess.some(b => promise.test(b.text))) fail('guess promises a later message')
 if (!guess.some(b => !b.text.startsWith('[') && b.text.length > 80)) fail('no guess of what they sell after the site')
 if (guess[0]?.text.startsWith('[poll]')) fail('the poll arrived before the guess')
+const allText = () => history.filter(h => h.role === 'assistant').map(h => h.content).join('\n')
 
 // Get-to-know-you answers, then the go-ahead that starts the first scan. The scan runs on the queue:
 // the turn says "on it" and closes, and findings arrive as their own texts in proactive turns.
@@ -214,8 +215,11 @@ if (!goAt) fail('the first scan never started after onboarding')
 if (onIt[0]?.secs > 10) fail(`first bubble after the go-ahead took ${onIt[0].secs}s`)
 const counted = onIt.map(b => b.text.match(/\b(two|three|four|five|2|3|4|5) (things|findings|signals)\b/i)).find(Boolean)
 if (counted) fail(`lead-in states a count ("${counted[0]}")`)
-await waitFor(() => proactive.some(isFinding), 60_000)
-const firstFinding = proactive.find(isFinding)
+// The first finding should come in the go-ahead turn itself (Keiki Tests only shows a turn's own reply).
+const inTurn = onIt.find(isFinding)
+if (!inTurn) await waitFor(() => proactive.some(isFinding), 60_000)
+const firstFinding = inTurn ? { arrived: inTurn.at } : proactive.find(isFinding)
+if (!inTurn) console.log('NOTE: the first finding did not make it into the go-ahead turn')
 if (!firstFinding) console.log('NOTE: first scan produced no finding in its fast phase')
 else {
   const secs = (firstFinding.arrived - goAt) / 1000
@@ -226,7 +230,7 @@ else {
 await waitFor(() => /scan \d+ rest wrote/.test(log), 150_000)
 await new Promise(r => setTimeout(r, 8_000))
 await lock
-const findings = proactive.filter(isFinding)
+const findings = [...onIt.filter(isFinding), ...proactive.filter(isFinding)]
 if (findings.some(f => !/https?:\/\//.test(f.text))) fail('a finding has no source link')
 
 if (findings[0]) {
@@ -243,6 +247,7 @@ if (!report.some(b => /receipts/i.test(b.text) && /https?:\/\//.test(b.text))) f
 await text(`anyone switching away from ${RIVAL}?`)
 await text('ok this is a lot, text me less')
 
+if (/\bpoll\b/i.test(allText())) fail('a reply mentions a poll (polls are off on the shared line)')
 await text('start over')
 const fresh = await text('hey')
 if (fresh.some(b => /resend/i.test(b.text))) fail('start over did not forget the brand')

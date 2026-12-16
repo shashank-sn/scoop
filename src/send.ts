@@ -10,6 +10,8 @@ export const BUBBLE_GAP_MS = 1_400
 export class Outbox {
   bubbles: Bubble[] = []
   private lastAt = 0
+  /** What Keiki said about each send, for the delivery debug log. */
+  results: { held: boolean; delivered: boolean | null; id: string | null; error?: string }[] = []
   constructor(
     private turnUrl: string,
     private token: string,
@@ -40,9 +42,13 @@ export class Outbox {
     const body: any = await res.json().catch(() => ({}))
     if (!res.ok) {
       this.lastAt = 0
+      this.results.push({ held: false, delivered: false, id: null, error: String(body?.error ?? res.status) })
       throw new Error(`message_delivery_failed:${body?.error ?? res.status}`)
     }
-    return body?.messageId ?? body?.result?.messageId ?? null
+    const id = body?.messageId ?? body?.result?.messageId ?? null
+    // Playground and other held-back turns capture messages as the turn's answer instead of sending them.
+    this.results.push({ held: body?.held === true, delivered: typeof body?.delivered === 'boolean' ? body.delivered : null, id })
+    return id
   }
 
   /** Marks a bubble sent by another path (a card stack) so the pacing and the room count include it. */
