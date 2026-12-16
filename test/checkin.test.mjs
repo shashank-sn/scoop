@@ -99,4 +99,5 @@ test('the nudge offers to start with what Scoop knows, one question, no blank li
   assert.doesNotMatch(t, /\n/)
   assert.match(nudgeText({ name: 'X', competitors: [] }), /your competitors/)
   assert.match(nudgeText(null), /what you're building/)
+  assert.match(nudgeText(null, true), /your competitors.*say yes/)
 })

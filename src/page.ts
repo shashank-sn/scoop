@@ -1,5 +1,6 @@
 import type { ReportData } from './report'
 import { summaryLines } from './report'
+import { PRIORITY_LABEL } from './synthesize'
 
 // The report page at /r/<id>: one mobile-first page, no scripts, no web fonts, no trackers, nothing loaded
 // from anywhere else. Charts are inline SVG and plain HTML bars drawn on the server. Every finding and
@@ -56,7 +57,12 @@ h2{font-size:20px;line-height:1.3;letter-spacing:-.02em;margin:0 0 6px;font-weig
 .src{font-size:14px;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);color:var(--faint)}
 a{color:var(--accent-ink);text-decoration:none;word-break:break-word}
 a:hover{text-decoration:underline;text-underline-offset:3px}
-ol.play{margin:0;padding-left:22px}ol.play li{margin:0 0 10px;padding-left:4px}ol.play li:last-child{margin:0}
+ol.play{margin:0;padding-left:22px}ol.play li{margin:0 0 16px;padding-left:4px}ol.play li:last-child{margin:0}
+ol.play .do{display:block;font-weight:500}ol.play .why{display:block;color:var(--muted);font-size:14px;margin-top:2px}
+.bottom{margin-top:36px;padding:22px 24px;border-radius:12px;background:#F6F4FE;border:1px solid #E6E1FB}
+.bottom p{margin:0;font-size:17px;line-height:1.55;letter-spacing:-.005em}
+.pill{display:inline-block;font-size:12px;font-weight:500;padding:3px 10px;border-radius:999px;margin-bottom:12px;border:1px solid var(--line);color:var(--muted)}
+.pill.act{background:#F6F4FE;border-color:#E6E1FB;color:var(--accent-ink)}
 .legend{display:flex;gap:18px;font-size:13px;color:var(--muted);margin-top:18px}
 .sw{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:1px}
 .legend .max{margin-left:auto;color:var(--faint)}
@@ -147,13 +153,13 @@ export function renderReport(d: ReportData, pageUrl: string, origin: string) {
   const findings = d.findings.length
     ? d.findings
         .map(
-          f => `<div class="card"><h3>${esc(f.what)}</h3>${f.why ? `<div class="row"><span class="l">Why it matters</span><span>${esc(f.why)}</span></div>` : ''}${
+          f => `<div class="card">${f.priority ? `<span class="pill ${f.priority}">${esc(PRIORITY_LABEL[f.priority])}</span>` : ''}<h3>${esc(f.what)}</h3>${f.why ? `<div class="row"><span class="l">Why it matters</span><span>${esc(f.why)}</span></div>` : ''}${
             f.todo ? `<div class="row"><span class="l">Do next</span><span>${esc(f.todo)}</span></div>` : ''
           }${f.link ? `<div class="src">Source · ${link(f.link, f.link.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60))}</div>` : ''}</div>`,
         )
         .join('')
     : `<div class="card"><h3>nothing needs a move right now</h3><p>no shift big enough to act on in this window. keep shipping, Scoop keeps watching.</p></div>`
-  const moves = d.findings.map(f => f.todo).filter(Boolean)
+  const moves = d.play?.length ? d.play : d.findings.filter(f => f.todo).map(f => ({ do: f.todo, why: '', link: f.link }))
   const ai = d.ai
     ? `<details open><summary><h2>What AI answer engines say</h2><p class="lede">We asked ${esc(d.ai.engines.join(', '))} your buyers' questions. You were named in ${d.ai.named} of ${d.ai.answers} answers, and first in ${d.ai.first}.</p></summary>
 <div class="card">${bars(d.ai.names, 'answers')}
@@ -186,9 +192,10 @@ export function renderReport(d: ReportData, pageUrl: string, origin: string) {
 <div class="top"><h1>${esc(d.brand)}, the read</h1>
 <p class="sub">Last ${d.days} days, as of ${esc(day(d.at))}${d.url ? ` · ${link(/^https?:/.test(d.url) ? d.url : `https://${d.url}`, d.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}` : ''}</p></div>
 <div class="stats">${tiles.map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('')}</div>
-<details open><summary><h2>What happened</h2><p class="lede">Why each one matters to your buyer, and what to do next.</p></summary>
+${d.bottomLine ? `<div class="bottom"><p>${esc(d.bottomLine)}</p></div>` : ''}
+<details open><summary><h2>What happened</h2><p class="lede">${d.findings.some(f => f.priority) ? 'Most urgent first. ' : ''}Why each one matters to your buyer, and what to do next.</p></summary>
 ${findings}</details>
-${moves.length ? `<details open><summary><h2>The play this week</h2><p class="lede">One move for each finding above.</p></summary><div class="card"><ol class="play">${moves.map(m => `<li>${esc(m)}</li>`).join('')}</ol></div></details>` : ''}
+${moves.length ? `<details open><summary><h2>The play this week</h2><p class="lede">${d.play?.length ? 'In order of priority.' : 'One move for each finding above.'}</p></summary><div class="card"><ol class="play">${moves.map(m => `<li><span class="do">${esc(m.do)}</span>${m.why ? `<span class="why">${esc(m.why)}</span>` : ''}${m.link ? `<span class="why">${link(m.link, 'Source')}</span>` : ''}</li>`).join('')}</ol></div></details>` : ''}
 <details open><summary><h2>Sentiment by day</h2><p class="lede">Positive mentions above the line, negative below.</p></summary>
 <div class="card">${d.total ? sentimentChart(d) : '<p style="margin:0">No mentions about you in this window yet, so there is no chart.</p>'}</div></details>
 <details open><summary><h2>Share of mentions</h2><p class="lede">You against the rivals you named, last ${d.days} days. General category talk is left out.</p></summary>
@@ -196,7 +203,7 @@ ${moves.length ? `<details open><summary><h2>The play this week</h2><p class="le
 ${ai}
 ${d.themes.length ? `<details open><summary><h2>What people talk about</h2>${d.voices.length ? `<p class="lede">Mostly ${esc(d.voices.map(v => `${v.name} (${v.n})`).join(', '))}.</p>` : ''}</summary><div class="card">${bars(d.themes, 'mentions')}</div></details>` : ''}
 ${d.sources.length ? `<details open><summary><h2>Receipts</h2><p class="lede">Every claim above comes from these.</p></summary><div class="card"><ul class="receipts">${d.sources.map(s => `<li>${link(s.url, s.title || s.url)}<small>${esc(s.host)}${s.sentiment ? ` · ${esc(s.sentiment)}` : ''}</small></li>`).join('')}</ul></div></details>` : ''}
-<footer>${FLOWER}<span>Made by Scoop. A snapshot that doesn't change after it's sent. Reply in iMessage to dig in.</span></footer>
+<footer>${FLOWER}<span>Made by Scoop. Counts come from the sources linked above${d.models?.decide ? `; findings ranked by the ${esc(d.models.decide)} decision model` : ''}${d.models?.write ? `; summary and play written by ${esc(d.models.write)}` : ''}. A snapshot that doesn't change after it's sent. Reply in iMessage to dig in.</span></footer>
 </main></body></html>`
 }
 

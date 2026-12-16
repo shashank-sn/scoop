@@ -81,7 +81,9 @@ export async function checkinJob(env: Env, job: Extract<Job, { type: 'checkin' }
 }
 
 /** The nudge itself, in Scoop's voice. No model call: it has to be instant and can't go wrong. */
-export function nudgeText(brand: Pick<Brand, 'name' | 'competitors'> | null) {
+/** told: they already named their company or site, even if Scoop hasn't saved a brand yet. */
+export function nudgeText(brand: Pick<Brand, 'name' | 'competitors'> | null, told = false) {
+  if (!brand && told) brand = { name: '', competitors: [] }
   if (!brand) return "no rush, i'm not going anywhere. whenever you're back, tell me what you're building (a site works too) and i'll start snooping"
   const rivals = brand.competitors.slice(0, 3)
   const who = rivals.length ? `${rivals.length > 1 ? `${rivals.slice(0, -1).join(', ')} and ${rivals.at(-1)}` : rivals[0]}` : 'your competitors'

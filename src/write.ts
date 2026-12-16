@@ -78,6 +78,8 @@ Write in lowercase, plain and direct, no hype, no hashtags. Return [{i, what, wh
   ).catch(() => null)
   let out = opts.fast ? await ask('tag', 12_000) : null
   if (!Array.isArray(out) || !out.length) out = await ask('write', 30_000)
+  // Both write models can stall at once (seen 2026-12-16); the quick tag model still writes usable findings.
+  if (!opts.fast && (!Array.isArray(out) || !out.length)) out = await ask('tag', 15_000)
   if (!Array.isArray(out)) return []
   const used = new Set<string>()
   return out

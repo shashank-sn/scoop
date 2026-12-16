@@ -113,7 +113,10 @@ export async function runScan(
   }
 
   await addUsage(db, brand.workspace_id, state.calls, state.costUsd)
-  if (phase === 'rest') await db.prepare("UPDATE brand SET last_scan_at = datetime('now') WHERE id = ?").bind(brand.id).run()
+  if (phase === 'rest') {
+    await db.prepare("UPDATE brand SET last_scan_at = datetime('now') WHERE id = ?").bind(brand.id).run()
+    await env.JOBS.send({ type: 'prep', brandId: brand.id }).catch(() => {})
+  }
   return state
 }
 

@@ -43,6 +43,30 @@ export async function withFallback<T>(env: Env, role: Role, fn: (m: ReturnType<t
   throw last
 }
 
+/** The first decision model id, or null when none is configured. */
+export function decideModelId(env: Env) {
+  return env.SCOOP_MODEL_DECIDE?.split(',')[0]?.trim() || null
+}
+
+/**
+ * Asks the decision model one yes/no question per item and returns the probability of yes for each,
+ * in input order (null where it gave none). Null when no decision model is configured or the call fails.
+ */
+export async function decideEach(env: Env, state: string, question: string, items: string[], timeoutMs = 8_000): Promise<(number | null)[] | null> {
+  const id = decideModelId(env)
+  if (!id || !items.length) return null
+  try {
+    const provider = createTypeSafeAi({ apiKey: env.OPENCODE_API_KEY, baseURL: OPENCODE_DECISIONS })
+    const questions = Object.fromEntries(items.map((item, i) => [`item_${i}`, { type: 'boolean' as const, instructions: `${question}\n\n${item}` }]))
+    const result = await decide({ model: provider.decisionModel(id), state: [{ type: 'text', text: state }], questions, abortSignal: AbortSignal.timeout(timeoutMs) })
+    const answers = (result as any).answers ?? {}
+    return items.map((_, i) => (typeof answers[`item_${i}`]?.probability === 'number' ? answers[`item_${i}`].probability : null))
+  } catch (error) {
+    console.warn('decide_each_failed', error instanceof Error ? error.message.slice(0, 200) : error)
+    return null
+  }
+}
+
 /**
  * Probability that a finding is worth interrupting the founder for, from an OpenCode decision model.
  * Returns null when no decision model is configured or the call fails, so the caller decides.

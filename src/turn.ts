@@ -67,7 +67,13 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
       const brand = await getBrand(db, workspaceId)
       if (note.includes(CHECKIN_NOTE)) {
         // The check-in goes out only if they still haven't answered (a reply clears it) and onboarding isn't done.
-        if ((await checkinOpen(db, workspaceId)) && !brand?.confirmed) await out.send({ text: nudgeText(brand) })
+        if ((await checkinOpen(db, workspaceId)) && !brand?.confirmed) {
+          const ws = await getWorkspace(db, workspaceId)
+          const told =
+            Object.values(ws?.profile ?? {}).some(Boolean) ||
+            turn.history.some(h => h.role === 'user' && /\b[\w-]+\.(com|ai|io|co|app|dev|so|xyz|org|net)\b/i.test(String(h.content)))
+          await out.send({ text: nudgeText(brand, told) })
+        }
         else console.log('checkin_skipped_in_turn', workspaceId)
       } else if (note.includes(REPORT_NOTE) && brand) {
         const ws = await getWorkspace(db, workspaceId)
@@ -152,7 +158,7 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
       report: async days => {
         const b = await getBrand(db, workspaceId)
         if (!b) return 'No brand yet.'
-        const link = await sendReport(env, out, await buildReport(env, b, days), workspaceId, b.id, origin)
+        const link = await sendReport(env, out, await buildReport(env, b, days, Math.min(12_000, left() - RESERVE_MS - 3_000)), workspaceId, b.id, origin)
         if (link) state.reported = true
         return link
           ? 'The headline numbers and the link to the report page are on their phone. Write nothing more.'
