@@ -23,3 +23,5 @@ export type Env = {
 export type Job =
   | { type: 'turn'; turn: import('@onkeiki/channels').KeikiTurn; turnToken: string }
   | { type: 'scan'; brandId: number }
+  /** One link of the background chain (src/tick.ts). */
+  | { type: 'tick'; token: string }

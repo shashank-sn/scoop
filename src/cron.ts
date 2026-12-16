@@ -3,15 +3,30 @@ import type { Env } from './env'
 import { interruptProbability } from './model'
 import { notify } from './notify'
 import { runScan } from './scan'
+import { claimDigest, claimTick } from './tick'
 
-// Background schedule (wrangler.jsonc triggers):
+// Background schedule. Runs from the queue chain in src/tick.ts (the account has no cron slots), or from
+// Cron Triggers if they are ever added back; the daily brief is claimed once a day either way.
 // - every 30 minutes: queue a scan for each brand that is due; text first only for urgent findings
 // - 03:30 UTC (9:00 IST): daily texts for workspaces on daily alerts, Mondays for weekly
 const URGENT = new Set(['leak', 'rival_heat', 'opening', 'sentiment_drop', 'ai_gap', 'ai_rival_rise'])
 const BRANDS_PER_TICK = 20
 
 export async function scheduled(cron: string, env: Env) {
-  if (cron === '30 3 * * *') return digest(env)
+  if (cron === '30 3 * * *') return (await claimDigest(env)) ? digest(env) : undefined
+  return sweep(env)
+}
+
+/** One tick of the queue chain. Stale or duplicate ticks do nothing. */
+export async function tickJob(env: Env, token: string) {
+  const work = await claimTick(env, token)
+  if (!work) return
+  await sweep(env)
+  if (work.digest) await digest(env)
+}
+
+/** Queue a scan job for every brand that is due. */
+async function sweep(env: Env) {
   const due = await env.DB.prepare(
     `SELECT b.id FROM brand b JOIN workspace w ON w.id = b.workspace_id
      WHERE b.confirmed = 1 AND w.alerts != 'off' AND (b.last_scan_at IS NULL OR b.last_scan_at <= datetime('now', '-25 minutes'))
