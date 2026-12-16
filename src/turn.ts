@@ -303,7 +303,7 @@ async function quickReply(env: Env, system: string, history: ModelMessage[], pro
 }
 
 /** True when two paragraphs share most of their words. */
-export function similar(a: string, b: string) {
+function similar(a: string, b: string) {
   const words = (t: string) => new Set(t.toLowerCase().match(/[a-z0-9']+/g) ?? [])
   const wa = words(a)
   const wb = words(b)

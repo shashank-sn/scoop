@@ -20,7 +20,7 @@ export async function json<T>(env: Env, role: Role, system: string, prompt: stri
   }).catch(() => null)
 }
 
-export function parseJson<T>(text: string): T | null {
+function parseJson<T>(text: string): T | null {
   const cleaned = text.replace(/```(?:json)?/g, '').trim()
   for (const [open, close] of [['[', ']'], ['{', '}']] as const) {
     const start = cleaned.indexOf(open)

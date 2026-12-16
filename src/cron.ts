@@ -13,7 +13,7 @@ import { mayInterrupt, reportDue } from './volume'
 //   model says it's worth the interruption, not in their quiet hours, under their daily cap
 // - send the card report at 9am their time: daily on 'daily', Mondays otherwise
 const BRANDS_PER_TICK = 20
-export const ALERT_NOTE = 'scoop: alert'
+const ALERT_NOTE = 'scoop: alert'
 export const REPORT_NOTE = 'scoop: report'
 
 export async function scheduled(_cron: string, env: Env) {
@@ -41,7 +41,7 @@ async function sweep(env: Env) {
   await reports(env)
 }
 
-export const FINDINGS_NOTE = 'scoop: findings'
+const FINDINGS_NOTE = 'scoop: findings'
 
 /**
  * One phase of a scan, then the next phase. A scan the user asked for (the first one, or "check now")

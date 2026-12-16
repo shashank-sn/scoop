@@ -13,19 +13,19 @@ import { writeFindings } from './write'
 // - rest: the other searches and the AI answer engines, for the remaining findings.
 // Splitting keeps each job well under the Workers Free limit of 50 subrequests per invocation.
 
-export type Finding = { id: number; body: string; kind: string }
+type Finding = { id: number; body: string; kind: string }
 export type ScanResult = { newMentions: number; tagged: number; findings: Finding[]; costUsd: number; errors: string[] }
 export type Phase = 'warm' | 'fast' | 'ai' | 'rest'
 type Step = { q: string; about: string; source: Source }
 type Found = RawMention & { about: string }
 
 /** Searches in the fast phase. */
-export const FAST_STEPS = 8
+const FAST_STEPS = 8
 /** Searches in the rest phase; with up to 6 AI answer calls, tagging and writing it stays under 50. */
-export const REST_STEPS = 20
+const REST_STEPS = 20
 
 /** The search plan for a brand, reddit first, so the fast phase reads the fastest source. */
-export function planFor(queries: { text: string; about: string }[], sources: Source[], first: boolean): Step[] {
+function planFor(queries: { text: string; about: string }[], sources: Source[], first: boolean): Step[] {
   const plan: Step[] = []
   for (const query of queries) {
     const wanted: Source[] =
