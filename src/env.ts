@@ -34,3 +34,5 @@ export type Job =
   | { type: 'tick'; token: string }
   /** The onboarding check-in, delayed a few minutes (src/checkin.ts). */
   | { type: 'checkin'; workspaceId: string; token: string }
+  /** Pre-builds the report's synthesis after a full scan, so a report asked for in chat is ready (src/synthesize.ts). */
+  | { type: 'prep'; brandId: number }

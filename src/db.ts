@@ -238,6 +238,7 @@ export async function resetWorkspace(db: D1Database, id: string) {
       ? [
           db.prepare(`DELETE FROM query WHERE brand_id IN (${inList})`).bind(...ids),
           db.prepare(`DELETE FROM ai_answer WHERE brand_id IN (${inList})`).bind(...ids),
+          db.prepare(`DELETE FROM synth WHERE brand_id IN (${inList})`).bind(...ids),
           db.prepare(`DELETE FROM brand WHERE id IN (${inList})`).bind(...ids),
         ]
       : []),

@@ -1,4 +1,5 @@
-import { mentionsSince, type Brand } from './db'
+import { getBrandById, getWorkspace, mentionsSince, type Brand } from './db'
+import { synthesize } from './synthesize'
 import type { Env } from './env'
 import { perception } from './perceive'
 import type { Outbox } from './send'
@@ -37,7 +38,12 @@ export type ReportData = {
     names: (Count & { you: boolean })[]
     rows: { engine: string; question: string; named: string[]; url: string | null }[]
   }
-  findings: { what: string; why: string; todo: string; link: string | null }[]
+  findings: { what: string; why: string; todo: string; link: string | null; priority?: 'act' | 'plan' | 'watch' | null }[]
+  /** Written by the write model from the ranked findings and the numbers (src/synthesize.ts). */
+  bottomLine?: string
+  play?: { do: string; why: string; link: string | null }[]
+  /** Which models ranked and wrote this report, shown on the page. */
+  models?: { decide: string | null; write: string | null }
   sources: { title: string; url: string; host: string; sentiment: string | null }[]
 }
 
@@ -104,7 +110,7 @@ export function composeReport(i: ReportInput): ReportData {
     }
   }
 
-  const findings = i.findings.slice(0, 3).map(f => parseFinding(f.body))
+  const findings = i.findings.slice(0, 5).map(f => parseFinding(f.body))
   const sources = [
     ...findings.filter(f => f.link).map(f => ({ title: f.what, url: f.link!, host: hostOf(f.link!), sentiment: null })),
     ...p.examples.map(e => ({ title: e.title, url: e.url, host: e.source, sentiment: e.sentiment ?? null })),
@@ -142,12 +148,13 @@ export function summaryLines(d: ReportData): string[] {
   return lines
 }
 
-export async function buildReport(env: Env, brand: Brand, days: number, now = new Date()): Promise<{ data: ReportData; findingIds: number[] }> {
+/** Builds the snapshot from stored rows, then lets the decision and write models rank it and write the play within budgetMs. */
+export async function buildReport(env: Env, brand: Brand, days: number, budgetMs = 12_000, now = new Date()): Promise<{ data: ReportData; findingIds: number[] }> {
   const since = new Date(now.getTime() - days * 86_400_000).toISOString()
   const [p, mentions, findings, ai] = await Promise.all([
     perception(env.DB, brand, days),
     mentionsSince(env.DB, brand.id, since).then(ms => ms.filter(m => m.tagged && m.relevant !== 0)),
-    env.DB.prepare(`SELECT id, body FROM finding WHERE brand_id = ? AND created_at >= datetime('now', ?) ORDER BY delivered_at IS NOT NULL, id DESC LIMIT 3`)
+    env.DB.prepare(`SELECT id, body FROM finding WHERE brand_id = ? AND created_at >= datetime('now', ?) ORDER BY delivered_at IS NOT NULL, id DESC LIMIT 5`)
       .bind(brand.id, `-${days} days`)
       .all<{ id: number; body: string }>()
       .then(r => r.results),
@@ -158,7 +165,13 @@ export async function buildReport(env: Env, brand: Brand, days: number, now = ne
       .all<AiRow>()
       .then(r => r.results),
   ])
-  return { data: composeReport({ brand, days, now, mentions, perception: p, findings, ai }), findingIds: findings.map(f => f.id) }
+  const base = composeReport({ brand, days, now, mentions, perception: p, findings, ai })
+  const profile = (await getWorkspace(env.DB, brand.workspace_id).catch(() => null))?.profile ?? {}
+  const data = await synthesize(env, base, profile, budgetMs, brand.id).catch(error => {
+    console.warn('report_synth_failed', error instanceof Error ? error.message.slice(0, 200) : error)
+    return base
+  })
+  return { data, findingIds: findings.map(f => f.id) }
 }
 
 /** 128 random bits, url-safe: the link is the only key to the page. */
@@ -188,4 +201,10 @@ export async function sendReport(env: Env, out: Outbox, report: { data: ReportDa
     await env.DB.prepare("UPDATE finding SET delivered_at = coalesce(delivered_at, datetime('now')), message_id = coalesce(message_id, ?) WHERE id = ?").bind(messageId, fid).run()
   }
   return link
+}
+
+/** Queue job after a full scan: builds the 7-day synthesis with the write models, unhurried, so it is cached. */
+export async function prepReport(env: Env, brandId: number) {
+  const brand = await getBrandById(env.DB, brandId)
+  if (brand) await buildReport(env, brand, 7, 50_000)
 }

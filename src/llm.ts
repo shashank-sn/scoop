@@ -22,7 +22,9 @@ export async function json<T>(env: Env, role: Role, system: string, prompt: stri
 
 function parseJson<T>(text: string): T | null {
   const cleaned = text.replace(/```(?:json)?/g, '').trim()
-  for (const [open, close] of [['[', ']'], ['{', '}']] as const) {
+  // Try the shape that opens first: an object holding an array must not parse as just its inner array.
+  const pairs = ([['[', ']'], ['{', '}']] as const).slice().sort((a, b) => (cleaned.indexOf(a[0]) + 1 || Infinity) - (cleaned.indexOf(b[0]) + 1 || Infinity))
+  for (const [open, close] of pairs) {
     const start = cleaned.indexOf(open)
     const end = cleaned.lastIndexOf(close)
     if (start >= 0 && end > start) {

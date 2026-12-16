@@ -6,7 +6,7 @@ import { ensureTick } from './tick'
 import { runTurn } from './turn'
 import { checkinJob } from './checkin'
 import { FLOWER, notFoundPage, PAGE_HEADERS, renderReport } from './page'
-import { getReport } from './report'
+import { getReport, prepReport } from './report'
 import { OG_PNG_BASE64 } from './og'
 import { ALLO_WOFF2_BASE64 } from './font'
 
@@ -57,6 +57,7 @@ export default {
         if (job.type === 'turn') await runTurn(job.turn, job.turnToken, env, job.origin)
         else if (job.type === 'tick') await tickJob(env, job.token)
         else if (job.type === 'checkin') await checkinJob(env, job)
+        else if (job.type === 'prep') await prepReport(env, job.brandId)
         else await scanJob(env, job)
       } catch (error) {
         console.error('job_failed', job.type, error instanceof Error ? error.message : error)

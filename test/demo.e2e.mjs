@@ -277,6 +277,16 @@ const og = await fetch(`${base}/og.png`)
 if (og.status !== 200 || og.headers.get('content-type') !== 'image/png') fail('og.png is not served')
 if ((await fetch(`${base}/r/not-a-real-report-id-000000`)).status !== 404) fail('an unknown report id does not 404')
 console.log(`   [report page ${reportUrl}: ${html.length} bytes, og tags present]`)
+const synth = log.match(/report_synth (\{.*\})/)?.[1]
+console.log(`   [report synthesis: ${synth ?? 'not logged'}]`)
+if (process.env.SCOOP_MODEL_DECIDE && !/"decided":true/.test(synth ?? '')) console.log('NOTE: the decision model did not score the findings this run')
+if (process.env.SCOOP_TEST_SAVE) {
+  // Keep the page and its frozen snapshot: "start over" below deletes the report row.
+  const id = reportUrl.split('/').at(-1)
+  const out = execFileSync('npx', ['wrangler', 'd1', 'execute', 'scoop', '--local', '--persist-to', dir, '--json', '--command', `SELECT data FROM report WHERE id='${id}'`], { env: { ...process.env, CI: '1' } }).toString()
+  writeFileSync(`${process.env.SCOOP_TEST_SAVE}/report.html`, html)
+  writeFileSync(`${process.env.SCOOP_TEST_SAVE}/report.json`, JSON.parse(out)[0].results[0].data)
+}
 const aeo = await text('do we show up when people ask chatgpt?')
 if (!aeo.some(b => /chatgpt/i.test(b.text))) fail('the AI visibility answer does not say what ChatGPT said (or that it was not checked)')
 if (/\b(we're|we are|our) (building|product|customers)\b/i.test(allText())) fail("Scoop spoke as the user's company")
@@ -293,9 +303,9 @@ if (!tapbacks.some(t => t.taps.at(-1) === 'like')) fail('no thumbs up after a pl
 if (/\bpoll\b/i.test(allText())) fail('a reply mentions a poll (polls are off on the shared line)')
 await text('start over')
 const fresh = await text('hey')
-if (fresh.some(b => /resend/i.test(b.text))) fail('start over did not forget the brand')
+if (fresh.some(b => b.text.toLowerCase().includes(BRAND.split('.')[0].toLowerCase()))) fail('start over did not forget the brand')
 
-console.log('\n' + log.split('\n').filter(l => /scan \d+ |model_fallback|interrupt|subrequests|notice/.test(l)).join('\n'))
+console.log('\n' + log.split('\n').filter(l => /scan \d+ |model_fallback|interrupt|subrequests|notice|report_synth/.test(l)).join('\n'))
 const over = [...log.matchAll(/subrequests (\S+) (\d+)/g)].filter(m => Number(m[2]) >= 50)
 if (over.length) fail(`a job went over the Workers Free limit of 50 subrequests: ${over.map(m => m[0]).join(', ')}`)
 console.log('\nPASS')
