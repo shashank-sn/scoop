@@ -1,6 +1,6 @@
 import { completeWithRetry, createTurnClient, keikiMessagesPrompt, type KeikiTurn } from '@onkeiki/channels'
 import { generateText, type ModelMessage, type StepResult } from 'ai'
-import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace } from './db'
+import { contactCardSent, ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace } from './db'
 import { polish } from './polish'
 import { unquoteInvented } from './guards'
 import type { Env } from './env'
@@ -252,8 +252,10 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
         }
       } else if (out.room() > 0) await deliverPending(db, workspaceId, out)
       for (const d of native.deferred) await d.run().catch(error => console.warn('native_failed', d.name, error instanceof Error ? error.message : error))
+      if (!turn.heldBack) await sendContactCard(db, workspaceId, out, mcp)
     }
 
+    await logCaps(db, workspaceId, turn, mcp)
     await logSends(db, workspaceId, turn, out)
     await completeWithRetry(client, usage ? { status: 'completed', usage } : { status: 'completed' })
   } catch (error) {
@@ -314,6 +316,41 @@ function similar(a: string, b: string) {
 }
 
 /** One debug row per turn: how many bubbles, and whether Keiki held them or delivered them. */
+/** Channel tools Keiki offered this turn that matter for rich UI, so line support can be read from D1. */
+const RICH = /widget|card|question|contact|location|pay|presentation/i
+async function logCaps(db: D1Database, workspaceId: string, turn: KeikiTurn, mcp: KeikiMcp) {
+  await mcp.tools()
+  const names = mcp.names
+  await logNotice(
+    db,
+    workspaceId,
+    'caps',
+    JSON.stringify({ turn: turn.turnId, heldBack: turn.heldBack, listed: names?.length ?? null, rich: names?.filter(n => RICH.test(n)) ?? null }),
+  ).catch(() => undefined)
+}
+
+/**
+ * Scoop's contact card (Keiki's Contact cards ability), once per conversation, after the reply so it never
+ * lands first. Only where Keiki lists set_contact_card and a send is left in the turn. Best effort.
+ */
+async function sendContactCard(db: D1Database, workspaceId: string, out: Outbox, mcp: KeikiMcp) {
+  if (out.room() <= 0 || !(await mcp.has('set_contact_card')) || (await contactCardSent(db, workspaceId))) return
+  try {
+    const raw = await mcp.call('set_contact_card', {
+      first_name: 'Scoop',
+      last_name: 'Intel',
+      organization: 'Scoop',
+      title: 'Market intelligence',
+      photo: 'agent_avatar',
+    })
+    const r = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? '{}')
+    if (r.success) out.sentElsewhere('[contact card]')
+    await logNotice(db, workspaceId, 'contact', `${r.success ? 'ok' : 'fail'} ${raw}`)
+  } catch (error) {
+    await logNotice(db, workspaceId, 'contact', `error ${error instanceof Error ? error.message : error}`).catch(() => undefined)
+  }
+}
+
 async function logSends(db: D1Database, workspaceId: string, turn: KeikiTurn, out: Outbox) {
   if (!out.results.length) return
   const held = out.results.filter(r => r.held).length
