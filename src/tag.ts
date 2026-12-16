@@ -26,7 +26,7 @@ async function tagBatch(env: Env, db: D1Database, brand: Brand, batch: MentionRo
       `You label social mentions for a market intelligence agent.
 Brand: ${brand.name}. Sells: ${brand.sells ?? 'unknown'}. Buyer: ${brand.buyer ?? 'unknown'}. Competitors: ${brand.competitors.join(', ') || 'none'}.
 For each item return {id, relevant, sentiment, intent, theme, voice}:
-- relevant: 1 only if it is really about the exact company or product in "about" (or, for category items, the buyer's problem). 0 for a parent company's other products, a different meaning of the word, spam, or news that only mentions it in passing.
+- relevant: 1 only if it is really about the exact company or product in "about" (or, for category items, the buyer's problem). 0 for a parent company's other products, a different meaning of the word, spam, or news that only mentions it in passing. Also 0 for showcase or directory listings (design galleries, landing-page teardowns, "sites like X", app directories) that say nothing about using, buying, leaving or comparing it.
 - sentiment toward the thing named in "about": ${SENTIMENTS.join(' | ')}
 - intent of the writer: ${INTENTS.join(' | ')}. switching = leaving or looking to leave a product.
 - theme: 1 to 3 lowercase words naming what it is about, like "pricing", "support", "outage", "ai features", "onboarding", "alternatives".

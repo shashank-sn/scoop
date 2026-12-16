@@ -2,6 +2,7 @@ import { tool } from 'ai'
 import { z } from 'zod'
 import { getBrand, getWorkspace, remember, resetWorkspace, saveBrand, saveProfile, setAlerts, setTz, type Brand } from './db'
 import type { Env } from './env'
+import { ENGINE_LABEL } from './aeo'
 import { onboardingTools } from './onboard'
 import { perception, searchMentions } from './perceive'
 import { startScan, warmScan } from './cron'
@@ -116,8 +117,8 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
       },
     }),
     how_are_we_seen: tool({
-      description: 'Perception summary from stored mentions: sentiment, themes, who is talking, share of voice vs competitors.',
-      inputSchema: z.object({ days: z.number().int().min(1).max(60).default(14) }),
+      description: 'Perception summary from stored mentions: sentiment, themes, who is talking, share of voice vs competitors. Use the default 7 days (the same window as the report) unless they ask for another, and name the window in your answer.',
+      inputSchema: z.object({ days: z.number().int().min(1).max(60).default(7) }),
       execute: async ({ days }) => {
         const b = await brand()
         return b ? perception(env.DB, b, days) : needBrand
@@ -136,14 +137,25 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
           .bind(b.id)
           .all<{ engine: string; question: string; named: string; others: string; url: string | null; run_at: string }>()
         if (!rows.results.length) return 'No AI answer check yet. scan_now runs one.'
-        return rows.results.map(r => ({
-          engine: r.engine,
-          question: r.question,
-          named_in_order: JSON.parse(r.named),
-          other_brands_named: JSON.parse(r.others),
-          link: r.url,
-          checked: r.run_at,
-        }))
+        const latest = rows.results[0]!.run_at.slice(0, 13)
+        const run = rows.results.filter(r => r.run_at.slice(0, 13) === latest)
+        const checked = [...new Set(run.map(r => ENGINE_LABEL[r.engine as keyof typeof ENGINE_LABEL] ?? r.engine))]
+        const missing = Object.values(ENGINE_LABEL).filter(e => !checked.includes(e))
+        return {
+          engines_answered_in_latest_check: checked,
+          engines_with_no_answer_this_time: missing,
+          note: missing.length
+            ? `Say plainly that ${missing.join(' and ')} did not answer in this check, and only report what the engines above said.`
+            : 'All three engines answered.',
+          checked_at_utc: run[0]!.run_at,
+          answers: run.map(r => ({
+            engine: ENGINE_LABEL[r.engine as keyof typeof ENGINE_LABEL] ?? r.engine,
+            question: r.question,
+            named_in_order: JSON.parse(r.named),
+            other_brands_named: JSON.parse(r.others),
+            link: r.url,
+          })),
+        }
       },
     }),
     search_mentions: tool({

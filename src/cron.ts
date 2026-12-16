@@ -59,8 +59,14 @@ export async function scanJob(env: Env, job: Extract<Job, { type: 'scan' }>) {
       .bind(brand.id)
       .first())
   const result = await runScan(env, brand, { phase, first, skipSearch: warm && first })
+  await logNotice(env.DB, brand.workspace_id, 'phase', `${brand.id}:${phase}:${result.findings.length}`)
   if (phase === 'warm') return
-  if (phase === 'fast') await env.JOBS.send({ ...job, type: 'scan', phase: 'rest', first })
+  // fast -> ai (about once a day) -> rest. Each is its own job, under 50 subrequests.
+  if (phase === 'fast') {
+    const aiDue = !brand.last_ai_at || Date.now() - Date.parse(`${brand.last_ai_at.replace(' ', 'T')}Z`) > 20 * 3_600_000
+    await env.JOBS.send({ ...job, type: 'scan', phase: aiDue ? 'ai' : 'rest', first })
+  }
+  if (phase === 'ai') return void (await env.JOBS.send({ ...job, type: 'scan', phase: 'rest', first }))
   if (job.asked) {
     // The turn that started the scan may already have shown the finding; text only what is still waiting.
     const waiting = await env.DB.prepare('SELECT count(*) AS n FROM finding WHERE brand_id = ? AND delivered_at IS NULL').bind(brand.id).first<{ n: number }>()

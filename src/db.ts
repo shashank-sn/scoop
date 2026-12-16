@@ -54,7 +54,7 @@ export async function setTz(db: D1Database, id: string, tz: string) {
   await db.prepare('UPDATE workspace SET tz = ? WHERE id = ?').bind(tz, id).run()
 }
 
-export async function logNotice(db: D1Database, workspaceId: string, kind: 'alert' | 'report' | 'findings' | 'send', result: string) {
+export async function logNotice(db: D1Database, workspaceId: string, kind: 'alert' | 'report' | 'findings' | 'send' | 'phase', result: string) {
   await db.prepare('INSERT INTO notice (workspace_id, kind, result) VALUES (?, ?, ?)').bind(workspaceId, kind, result.slice(0, 200)).run()
 }
 
@@ -63,6 +63,14 @@ export async function pendingSince(db: D1Database, brandId: number, since: strin
   return (
     await db.prepare('SELECT id, body FROM finding WHERE brand_id = ? AND delivered_at IS NULL AND created_at >= ? ORDER BY id').bind(brandId, since).all<{ id: number; body: string }>()
   ).results
+}
+
+/** Whether a scan phase for this brand finished at or after `since`. */
+export async function phaseDone(db: D1Database, workspaceId: string, brandId: number, phase: string, since: string) {
+  return !!(await db
+    .prepare("SELECT 1 FROM notice WHERE workspace_id = ? AND kind = 'phase' AND result LIKE ? AND sent_at >= ? LIMIT 1")
+    .bind(workspaceId, `${brandId}:${phase}:%`, since)
+    .first())
 }
 
 /** Proactive texts of this kind in the last `hours`, and hours since the latest one. */

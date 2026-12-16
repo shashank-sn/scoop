@@ -1,6 +1,7 @@
 import { completeWithRetry, createTurnClient, keikiMessagesPrompt, type KeikiTurn } from '@onkeiki/channels'
 import { generateText, isStepCount, type ModelMessage } from 'ai'
-import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, resetWorkspace } from './db'
+import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace } from './db'
+import { polish } from './polish'
 import type { Env } from './env'
 import { withFallback } from './model'
 import { prefetchSite, siteContext } from './onboard'
@@ -13,6 +14,9 @@ import { buildReport, sendReport } from './report'
 
 // One Keiki turn. Order of bubbles: the model's reply, then any findings (from a scan in this turn,
 // or queued by a background scan), each as its own bubble so a tapback or threaded reply lands on one finding.
+const QUIET_FIRST_PASS =
+  "first pass: nothing from buyers, switchers or angry users that needs you right now. the deeper pass (news, X, the AI answer engines) is still running, i'll text if it turns something up"
+
 /** Model time per turn. Turns run in waitUntil (30 s after the response), so this leaves room to send. */
 const TURN_MODEL_MS = 20_000
 /** A turn that started a scan waits for its first finding until this long after the turn began. */
@@ -157,7 +161,8 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
       for (let i = 0; i < parts.length; i++) parts[i] = parts[i]!.split(/(?<=[.!?])\s+/).filter(x => !/\bpolls?\b/i.test(x)).join(' ').trim()
     }
     // A report sent in this turn speaks for itself too. Placeholders like "(silent)" never go out.
-    const real = parts.filter(p => !/^[*_\s]*[([]?\s*(silent|no reply|nothing|empty)\s*[)\]]?[*_\s.]*$/i.test(p))
+    // Tool names the model sometimes writes out as text ("save_profile") never go out either.
+    const real = parts.filter(p => !/^[*_\s]*[([]?\s*(silent|no reply|nothing|empty)\s*[)\]]?[*_\s.]*$/i.test(p) && !/^[`*\s]*[a-z]+(_[a-z]+)+(\(.*\))?[`*\s.]*$/i.test(p))
     const kept = state.reported
       ? []
       : state.sent
@@ -165,7 +170,8 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
         : real
     // Proof asked on a finding: the links go out even if the model forgot them.
     if (finding && !kept.some(p => /https?:\/\//.test(p)) && findingLinks.length) kept.push(findingLinks.slice(0, 4).join('\n'))
-    const text = kept.join('\n\n')
+    const lastSaid = [...turn.history].reverse().find(h => h.role === 'assistant')?.content ?? ''
+    const text = (await polish(env, { brand: brand?.name ?? null, user: userText, previous: lastSaid, parts: kept })).join('\n\n')
     if (!text && !out.bubbles.length && !native.deferred.length) throw new Error('empty_model_reply')
     if (!turn.silent) {
       const threadReply = finding?.message_id ?? undefined
@@ -178,13 +184,20 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
         // The scan runs as a queue job; hold this turn open briefly so its first finding arrives in this
         // reply (the only path Keiki Tests can show). Anything later is texted by a notice, or waits for
         // their next message.
+        let found = false
         while (out.room() > 0 && Date.now() - turnStart < TURN_WAIT_MS) {
           const ready = await pendingSince(db, state.scan.brandId, state.scan.since)
           if (ready.length) {
             await sendFindings(db, out, ready.slice(0, out.room()))
+            found = true
             break
           }
+          if (await phaseDone(db, workspaceId, state.scan.brandId, 'fast', state.scan.since)) break
           await new Promise(r => setTimeout(r, 1_000))
+        }
+        // Nothing real in the first pass: say so plainly instead of padding.
+        if (!found && out.room() > 0) {
+          await out.send({ text: QUIET_FIRST_PASS })
         }
       } else if (out.room() > 0) await deliverPending(db, workspaceId, out)
       for (const d of native.deferred) await d.run().catch(error => console.warn('native_failed', d.name, error instanceof Error ? error.message : error))

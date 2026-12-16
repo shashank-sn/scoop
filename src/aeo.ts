@@ -15,7 +15,8 @@ export const ENGINE_LABEL: Record<Engine, string> = { chatgpt: 'ChatGPT', perple
 type Answer = { engine: Engine; question: string; text: string; url: string | null; others: string[] }
 
 const REQUESTS: Record<Engine, (q: string) => { provider: string; endpoint: string; input: unknown }> = {
-  chatgpt: q => ({ provider: 'dataforseo', endpoint: '/ai/chatgpt-search', input: { body: { keyword: q, location_code: 2840, language_code: 'en' } } }),
+  // The ChatGPT app's own answer (logged out, web search on). Async on Monid: runs about 20 s, polled below.
+  chatgpt: q => ({ provider: 'cloro', endpoint: '/chatgpt/ask', input: { body: { prompt: q, country: 'US' } } }),
   perplexity: q => ({ provider: 'dataforseo', endpoint: '/ai/perplexity-response', input: { body: { user_prompt: q, model_name: 'sonar', max_output_tokens: 600 } } }),
   google_ai_overview: q => ({ provider: 'litescrape', endpoint: '/google/ai-overview', input: { queryParams: { q, gl: 'us', hl: 'en' } } }),
 }
@@ -28,15 +29,27 @@ async function ask(env: Env, engine: Engine, question: string, timeoutMs = 80_00
     signal: AbortSignal.timeout(timeoutMs),
   })
   if (!res.ok) return { answer: null, costUsd: 0 }
-  const body: any = await res.json()
-  const costUsd = (body.billing?.reportedCost?.value ?? 0) / 1_000_000
+  let body: any = await res.json()
+  // Some providers answer RUNNING with a run id: poll it until it finishes or time runs out.
+  const until = Date.now() + timeoutMs
+  while ((body.status === 'RUNNING' || body.status === 'PENDING') && body.runId && Date.now() < until - 4_000) {
+    await new Promise(r => setTimeout(r, 4_000))
+    const poll = await fetch(`https://api.monid.ai/v1/runs/${encodeURIComponent(body.runId)}`, {
+      headers: { authorization: `Bearer ${env.MONID_API_KEY}` },
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => null)
+    if (poll?.ok) body = await poll.json()
+  }
+  const costUsd = body.billing?.reportedCost?.value != null ? body.billing.reportedCost.value / 1_000_000 : (body.cost?.value ?? 0)
   if (body.status !== 'COMPLETED' || (body.providerResponse?.httpStatus ?? 200) >= 400) return { answer: null, costUsd }
   const out = body.output
   if (engine === 'chatgpt') {
-    const r = Array.isArray(out) ? out[0] : out
-    if (!r?.markdown) return { answer: null, costUsd }
-    const others = (r.brand_entities ?? []).map((b: any) => b?.title ?? b?.name ?? b).filter((s: unknown) => typeof s === 'string')
-    return { answer: { engine, question, text: r.markdown, url: r.check_url ?? null, others }, costUsd }
+    const r = out?.result ?? out
+    const text = r?.text ?? r?.markdown
+    if (!text) return { answer: null, costUsd }
+    const others = (r.entities ?? []).map((b: any) => b?.name ?? b).filter((s: unknown) => typeof s === 'string')
+    const url = r.citationPills?.[0]?.url ?? r.sources?.[0]?.url ?? null
+    return { answer: { engine, question, text, url, others }, costUsd }
   }
   if (engine === 'perplexity') {
     const r = Array.isArray(out) ? out[0] : out

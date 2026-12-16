@@ -15,7 +15,7 @@ import { writeFindings } from './write'
 
 export type Finding = { id: number; body: string; kind: string }
 export type ScanResult = { newMentions: number; tagged: number; findings: Finding[]; costUsd: number; errors: string[] }
-export type Phase = 'warm' | 'fast' | 'rest'
+export type Phase = 'warm' | 'fast' | 'ai' | 'rest'
 type Step = { q: string; about: string; source: Source }
 type Found = RawMention & { about: string }
 
@@ -53,9 +53,16 @@ export async function runScan(
   const lap = (label: string) => console.log(`scan ${brand.id} ${phase} ${label} +${((Date.now() - t0) / 1000).toFixed(1)}s`)
   const plan = planFor(await getQueries(db, brand.id), enabledSources(env), first)
   const steps = opts.skipSearch ? [] : phase === 'rest' ? plan.slice(FAST_STEPS, FAST_STEPS + REST_STEPS) : plan.slice(0, FAST_STEPS)
-  // AEO/GEO: in the rest phase, on the first scan and then about once a day.
-  const aiDue = phase === 'rest' && (!brand.last_ai_at || Date.now() - Date.parse(`${brand.last_ai_at.replace(' ', 'T')}Z`) > 20 * 3_600_000)
-  const aiQuestions = aiDue ? (await getQueries(db, brand.id)).filter(q => q.about === 'category').map(q => q.text) : []
+  // AEO/GEO runs as its own job (phase 'ai'): the ChatGPT answer is async and polled, which costs
+  // subrequests. The rest phase then reads those answers from the database.
+  if (phase === 'ai') {
+    const questions = (await getQueries(db, brand.id)).filter(q => q.about === 'category').map(q => q.text)
+    const r = questions.length ? await runAeo(env, brand, questions, 45_000).catch(() => null) : null
+    if (r) await addUsage(db, brand.workspace_id, r.calls, r.costUsd)
+    lap(`asked ai engines: ${r?.answers ?? 0} answers`)
+    return { newMentions: 0, tagged: 0, findings: [], costUsd: r?.costUsd ?? 0, errors: [] }
+  }
+  const aiQuestions: string[] = []
   const want = opts.maxFindings ?? (phase === 'fast' ? 1 : first ? 2 : 2)
 
   const state = { costUsd: 0, calls: 0, errors: [] as string[], newMentions: 0, tagged: 0, findings: [] as Finding[] }
@@ -91,7 +98,8 @@ export async function runScan(
 
   const disliked = await dislikedKinds(db, brand.workspace_id)
   const mentions = (await mentionsSince(db, brand.id, new Date(Date.now() - 60 * 86_400_000).toISOString())).filter(m => m.tagged)
-  const extra: Cluster[] = ai?.answers ? await aeoClusters(db, brand) : []
+  const aiFresh = phase === 'rest' && !!brand.last_ai_at && Date.now() - Date.parse(`${brand.last_ai_at.replace(' ', 'T')}Z`) < 3 * 3_600_000
+  const extra: Cluster[] = aiFresh || ai?.answers ? await aeoClusters(db, brand) : []
   let clusters = [...extra, ...detect(mentions, { now: new Date(), mode: first ? 'snapshot' : 'shift', disliked })].sort((a, b) => b.score - a.score)
   clusters = await unseen(db, brand.id, clusters)
   const written = await writeFindings(env, brand, clusters.slice(0, want), { fast: phase === 'fast' })

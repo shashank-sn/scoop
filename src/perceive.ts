@@ -20,6 +20,7 @@ export async function perception(db: D1Database, brand: Brand, days: number) {
   const voice = tally(all.filter(m => m.about !== 'category'), m => (m.about === 'brand' ? brand.name : m.about.replace('competitor:', '')))
   return {
     brand: brand.name,
+    window: `last ${days} days`,
     days,
     mentions_about_you: ours.length,
     sentiment: tally(ours, m => m.sentiment),
