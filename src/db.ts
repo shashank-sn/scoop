@@ -54,8 +54,15 @@ export async function setTz(db: D1Database, id: string, tz: string) {
   await db.prepare('UPDATE workspace SET tz = ? WHERE id = ?').bind(tz, id).run()
 }
 
-export async function logNotice(db: D1Database, workspaceId: string, kind: 'alert' | 'report', result: string) {
+export async function logNotice(db: D1Database, workspaceId: string, kind: 'alert' | 'report' | 'findings' | 'send', result: string) {
   await db.prepare('INSERT INTO notice (workspace_id, kind, result) VALUES (?, ?, ?)').bind(workspaceId, kind, result.slice(0, 200)).run()
+}
+
+/** Pending findings for one brand created at or after `since` (SQLite datetime). */
+export async function pendingSince(db: D1Database, brandId: number, since: string) {
+  return (
+    await db.prepare('SELECT id, body FROM finding WHERE brand_id = ? AND delivered_at IS NULL AND created_at >= ? ORDER BY id').bind(brandId, since).all<{ id: number; body: string }>()
+  ).results
 }
 
 /** Proactive texts of this kind in the last `hours`, and hours since the latest one. */

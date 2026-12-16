@@ -15,7 +15,7 @@ import { writeFindings } from './write'
 
 export type Finding = { id: number; body: string; kind: string }
 export type ScanResult = { newMentions: number; tagged: number; findings: Finding[]; costUsd: number; errors: string[] }
-export type Phase = 'fast' | 'rest'
+export type Phase = 'warm' | 'fast' | 'rest'
 type Step = { q: string; about: string; source: Source }
 type Found = RawMention & { about: string }
 
@@ -37,14 +37,22 @@ export function planFor(queries: { text: string; about: string }[], sources: Sou
   return [...plan.filter(s => s.source === 'reddit'), ...plan.filter(s => s.source !== 'reddit')]
 }
 
-export async function runScan(env: Env, brand: Brand, opts: { phase: Phase; first: boolean; maxFindings?: number }): Promise<ScanResult> {
+/**
+ * warm: during onboarding, the fast searches run and get tagged before the user says go, so the first
+ * finding is only a detect-and-write away. fast with skipSearch uses those warm mentions.
+ */
+export async function runScan(
+  env: Env,
+  brand: Brand,
+  opts: { phase: Phase; first: boolean; maxFindings?: number; skipSearch?: boolean },
+): Promise<ScanResult> {
   const db = env.DB
   const { phase, first } = opts
   const fresh: Fresh = first ? 'month' : 'day'
   const t0 = Date.now()
   const lap = (label: string) => console.log(`scan ${brand.id} ${phase} ${label} +${((Date.now() - t0) / 1000).toFixed(1)}s`)
   const plan = planFor(await getQueries(db, brand.id), enabledSources(env), first)
-  const steps = phase === 'fast' ? plan.slice(0, FAST_STEPS) : plan.slice(FAST_STEPS, FAST_STEPS + REST_STEPS)
+  const steps = opts.skipSearch ? [] : phase === 'rest' ? plan.slice(FAST_STEPS, FAST_STEPS + REST_STEPS) : plan.slice(0, FAST_STEPS)
   // AEO/GEO: in the rest phase, on the first scan and then about once a day.
   const aiDue = phase === 'rest' && (!brand.last_ai_at || Date.now() - Date.parse(`${brand.last_ai_at.replace(' ', 'T')}Z`) > 20 * 3_600_000)
   const aiQuestions = aiDue ? (await getQueries(db, brand.id)).filter(q => q.about === 'category').map(q => q.text) : []
@@ -52,7 +60,7 @@ export async function runScan(env: Env, brand: Brand, opts: { phase: Phase; firs
 
   const state = { costUsd: 0, calls: 0, errors: [] as string[], newMentions: 0, tagged: 0, findings: [] as Finding[] }
   const found: Found[] = []
-  const timeoutMs = phase === 'fast' ? 12_000 : 30_000
+  const timeoutMs = phase === 'rest' ? 30_000 : 12_000
   const [, ai] = await Promise.all([
     pool(steps, 10, async step => {
       try {
@@ -76,6 +84,10 @@ export async function runScan(env: Env, brand: Brand, opts: { phase: Phase; firs
   state.newMentions += await store(db, brand, found)
   state.tagged += await tagMentions(env, db, brand, await untagged(db, brand.id, 100))
   lap(`tagged ${state.tagged}`)
+  if (phase === 'warm') {
+    await addUsage(db, brand.workspace_id, state.calls, state.costUsd)
+    return state
+  }
 
   const disliked = await dislikedKinds(db, brand.workspace_id)
   const mentions = (await mentionsSince(db, brand.id, new Date(Date.now() - 60 * 86_400_000).toISOString())).filter(m => m.tagged)

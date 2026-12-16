@@ -18,11 +18,13 @@ export type Env = {
   MONID_API_KEY?: string
   /** Comma list of adapters to run. Defaults to reddit,news,web,x. */
   SCOOP_SOURCES?: string
+  /** 'on' offers the model Keiki's native poll. Off by default: polls don't render on the shared line. */
+  SCOOP_POLLS?: string
 }
 
 export type Job =
   | { type: 'turn'; turn: import('@onkeiki/channels').KeikiTurn; turnToken: string }
   /** One phase of a scan (src/scan.ts). asked: the user asked for it, so results go out right away. */
-  | { type: 'scan'; brandId: number; phase?: 'fast' | 'rest'; first?: boolean; asked?: boolean }
+  | { type: 'scan'; brandId: number; phase?: 'warm' | 'fast' | 'rest'; first?: boolean; asked?: boolean }
   /** One link of the background chain (src/tick.ts). */
   | { type: 'tick'; token: string }

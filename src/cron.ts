@@ -52,16 +52,34 @@ export async function scanJob(env: Env, job: Extract<Job, { type: 'scan' }>) {
   if (!brand) return
   const phase = job.phase ?? 'fast'
   const first = job.first ?? !brand.last_scan_at
-  const result = await runScan(env, brand, { phase, first })
+  // A fast phase right after a warm one reuses its mentions instead of searching again.
+  const warm =
+    phase === 'fast' &&
+    !!(await env.DB.prepare("SELECT 1 FROM mention WHERE brand_id = ? AND found_at >= datetime('now', '-2 hours') AND tagged = 1 LIMIT 1")
+      .bind(brand.id)
+      .first())
+  const result = await runScan(env, brand, { phase, first, skipSearch: warm && first })
+  if (phase === 'warm') return
   if (phase === 'fast') await env.JOBS.send({ ...job, type: 'scan', phase: 'rest', first })
   if (job.asked) {
-    if (result.findings.length) {
+    // The turn that started the scan may already have shown the finding; text only what is still waiting.
+    const waiting = await env.DB.prepare('SELECT count(*) AS n FROM finding WHERE brand_id = ? AND delivered_at IS NULL').bind(brand.id).first<{ n: number }>()
+    if (result.findings.length && waiting?.n) {
       const ws = await getWorkspace(env.DB, brand.workspace_id)
-      if (ws) console.log('findings notice', brand.workspace_id, await notify(env, ws.agent_id, brand.workspace_id, FINDINGS_NOTE))
+      if (ws) {
+        const res = await notify(env, ws.agent_id, brand.workspace_id, FINDINGS_NOTE)
+        await logNotice(env.DB, brand.workspace_id, 'findings', res)
+        console.log('findings notice', brand.workspace_id, res)
+      }
     }
     return
   }
   await maybeAlert(env, brand.workspace_id)
+}
+
+/** During onboarding: search and tag ahead, so the first finding is ready the moment they say go. */
+export async function warmScan(env: Env, brandId: number) {
+  await env.JOBS.send({ type: 'scan', brandId, phase: 'warm', first: true })
 }
 
 /** Starts a scan the user asked for. Returns at once; findings arrive as their own texts. */

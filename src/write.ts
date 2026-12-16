@@ -77,7 +77,7 @@ Write in lowercase, plain and direct, no hype, no hashtags. Return [{i, what, wh
     { timeoutMs },
   ).catch(() => null)
   let out = opts.fast ? await ask('tag', 12_000) : null
-  if (!Array.isArray(out) || !out.length) out = await ask('write')
+  if (!Array.isArray(out) || !out.length) out = await ask('write', 30_000)
   if (!Array.isArray(out)) return []
   const used = new Set<string>()
   return out
