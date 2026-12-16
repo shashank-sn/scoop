@@ -17,5 +17,5 @@ KEIKI_SIGNING_SECRET=
 KEIKI_API_KEY=
 # Monid key for reddit, news and web search.
 MONID_API_KEY=
-# Optional. Sources to scan, default reddit,news,web. Add x only after reading README "X".
+# Optional. Sources to scan, default reddit,news,web,x. See README "X".
 SCOOP_SOURCES=

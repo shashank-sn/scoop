@@ -33,7 +33,8 @@ const MEANING: Record<Kind, string> = {
 
 export type Written = { cluster: Cluster; body: string }
 
-export async function writeFindings(env: Env, brand: Brand, clusters: Cluster[]): Promise<Written[]> {
+/** fast: write on the quick tag model first (for the first finding of a scan), then the write models. */
+export async function writeFindings(env: Env, brand: Brand, clusters: Cluster[], opts: { fast?: boolean } = {}): Promise<Written[]> {
   if (!clusters.length) return []
   const input = clusters.map((c, i) => ({
     i,
@@ -48,9 +49,9 @@ export async function writeFindings(env: Env, brand: Brand, clusters: Cluster[])
     evidence: c.evidence.map(m => ({ title: m.title, source: hostOf(m.url), sentiment: m.sentiment, intent: m.intent })),
     ...(c.kind.startsWith('ai_') ? { note: 'mentions = number of AI answers checked; say how many of them name whom, e.g. "named in 4 of 6 answers"' } : {}),
   }))
-  const out = await json<{ i: number; what: string; why: string; do: string }[]>(
+  const ask = (role: 'tag' | 'write', timeoutMs?: number) => json<{ i: number; what: string; why: string; do: string }[]>(
     env,
-    'write',
+    role,
     `You write findings for the team that runs ${brand.name}, which sells ${brand.sells ?? 'unknown'} to ${brand.buyer ?? 'unknown'}.
 The reader works at ${brand.name}. Actions are for them: marketing, product, support or sales moves by ${brand.name},
 never advice to a customer. A competitor's customers leaving is a chance for ${brand.name} to win them.
@@ -61,7 +62,10 @@ For each item write three short lines a founder reads on a phone:
 Use only the evidence given. If repeated_authors is not empty, say in "what" that it may be seeded, as an inference.
 Write in lowercase, plain and direct, no hype, no hashtags. Return [{i, what, why, do}].`,
     JSON.stringify(input),
+    { timeoutMs },
   ).catch(() => null)
+  let out = opts.fast ? await ask('tag', 12_000) : null
+  if (!Array.isArray(out) || !out.length) out = await ask('write')
   if (!Array.isArray(out)) return []
   const used = new Set<string>()
   return out

@@ -16,7 +16,7 @@ export type Env = {
   KEIKI_API_KEY?: string
   KEIKI_API_BASE?: string
   MONID_API_KEY?: string
-  /** Comma list of adapters to run. Defaults to reddit,news,web. X stays off in the hackathon entry. */
+  /** Comma list of adapters to run. Defaults to reddit,news,web,x. */
   SCOOP_SOURCES?: string
 }
 

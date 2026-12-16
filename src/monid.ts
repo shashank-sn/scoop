@@ -70,8 +70,9 @@ const ADAPTERS: Record<Source, Adapter> = {
         snippet: r.description || undefined,
       })),
   },
-  // Off by default (SCOPE.md section 10). Monid has no licensed X endpoint; this one finds public X posts
-  // through Google Search, so coverage is partial. Enable with SCOOP_SOURCES=reddit,news,web,x.
+  // On for the demo by shashank's call (2026-12-16), despite the organizers asking to avoid X scraping.
+  // Monid has no licensed X endpoint; this one finds public X posts through Google Search, so coverage
+  // is partial. Turn it off with SCOOP_SOURCES=reddit,news,web.
   x: {
     priceUsd: 0.00188,
     request: q => ({ provider: 'scrapecreators', endpoint: '/twitter/search-posts', input: { queryParams: { query: q } } }),
@@ -83,7 +84,7 @@ const ADAPTERS: Record<Source, Adapter> = {
           url: t.url ?? (t.rest_id ? `https://x.com/i/status/${t.rest_id}` : ''),
           title: text.slice(0, 200),
           snippet: text.slice(200, 600) || undefined,
-          author: t.core?.user_results?.result?.legacy?.screen_name ?? t.user?.screen_name,
+          author: t.core?.user_results?.result?.core?.screen_name ?? t.core?.user_results?.result?.legacy?.screen_name ?? t.user?.screen_name,
           publishedAt: t.legacy?.created_at ? new Date(t.legacy.created_at).toISOString() : undefined,
         }
       }),
@@ -91,20 +92,20 @@ const ADAPTERS: Record<Source, Adapter> = {
 }
 
 export function enabledSources(env: Env): Source[] {
-  const list = (env.SCOOP_SOURCES ?? 'reddit,news,web').split(',').map(s => s.trim()) as Source[]
+  const list = (env.SCOOP_SOURCES || 'reddit,news,web,x').split(',').map(s => s.trim()) as Source[]
   return list.filter(s => s in ADAPTERS)
 }
 
 export type SearchResult = { mentions: RawMention[]; costUsd: number; calls: number; errors: string[] }
 
-export async function search(env: Env, source: Source, q: string, fresh: Fresh): Promise<SearchResult> {
+export async function search(env: Env, source: Source, q: string, fresh: Fresh, timeoutMs = 55_000): Promise<SearchResult> {
   if (!env.MONID_API_KEY) throw new Error('config_missing:MONID_API_KEY')
   const adapter = ADAPTERS[source]
   const res = await fetch('https://api.monid.ai/v1/run', {
     method: 'POST',
     headers: { authorization: `Bearer ${env.MONID_API_KEY}`, 'content-type': 'application/json' },
     body: JSON.stringify(adapter.request(q, fresh)),
-    signal: AbortSignal.timeout(55_000),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   if (res.status !== 200) return { mentions: [], costUsd: 0, calls: 1, errors: [`${source}:http_${res.status}`] }
   const body: any = await res.json()

@@ -75,11 +75,11 @@ Approximate cost, from Monid list prices and OpenCode usage on 2026-12-16: a cha
 | ChatGPT answers | dataforseo `/ai/chatgpt-search` | yes, the public chatgpt.com answer for a signed-out US user |
 | Perplexity answers | dataforseo `/ai/perplexity-response` | yes, the Sonar model with web search through the API, not the consumer app |
 | Google AI Overview | litescrape `/google/ai-overview` | yes, the overview on a google.com results page |
-| X posts | scrapecreators `/twitter/search-posts` | off by default, see below |
+| X posts | scrapecreators `/twitter/search-posts` | yes, public posts found through Google Search, so partial; see below |
 
 ### X
 
-The X adapter is built and off. Monid has no licensed X endpoint: this one finds public X posts through Google Search, and the others are scrapers. Keiki's hackathon asks builders to avoid X scraping projects. Turn it on with `SCOOP_SOURCES=reddit,news,web,x` only after that call is made.
+X is on, by the owner's decision on 2026-12-16. Monid has no licensed X endpoint: this one finds public X posts through Google Search, and the others are scrapers. Keiki's hackathon asks builders to avoid X scraping projects, so this is a known risk for the entry. Turn it off with `SCOOP_SOURCES=reddit,news,web`.
 
 ## iMessage features
 

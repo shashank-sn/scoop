@@ -45,9 +45,13 @@ export class Outbox {
   }
 }
 
-/** Splits a model reply into at most `max` bubbles on blank lines, the way people text. */
+/**
+ * Splits a model reply into at most `max` bubbles on blank lines, the way people text. When there are
+ * more parts than room, the extra parts join the last bubble on single line breaks, never blank lines.
+ */
 export function toBubbles(text: string, max: number): string[] {
   const parts = text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
+  if (max <= 0) return []
   if (parts.length <= max) return parts
-  return [...parts.slice(0, max - 1), parts.slice(max - 1).join('\n\n')]
+  return [...parts.slice(0, max - 1), parts.slice(max - 1).join('\n')]
 }

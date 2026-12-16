@@ -62,7 +62,14 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     // Like a person would: a tapback on their message says "on it" while the scan runs.
     const lastIn = userMessages.at(-1)?.messageId
     const state: TurnState = {
-      brief: [],
+      sent: 0,
+      say: async (text, findingId) => {
+        if (out.room() <= 0) return false
+        const id = await out.send({ text, findingId })
+        if (findingId) await markDelivered(db, findingId, id)
+        await client.typing()
+        return true
+      },
       onScanStart: async () => {
         if (lastIn) await out.react(lastIn, 'like')
         await client.typing()
@@ -88,16 +95,15 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
       }
     }
     const text = parts.join('\n\n')
-    if (!text && !state.brief.length) throw new Error('empty_model_reply')
+    if (!text && !out.bubbles.length && !native.deferred.length) throw new Error('empty_model_reply')
     if (!turn.silent) {
       const threadReply = finding?.message_id ?? undefined
-      const nativeCount = native.deferred.length
-      const replyRoom = Math.max(1, out.max - nativeCount - Math.min(state.brief.length, 2))
-      for (const bubble of toBubbles(text, replyRoom)) await out.send({ text: bubble, replyTo: threadReply })
+      // Room left after bubbles already sent during the turn (scan updates) and any poll or card stack.
+      const replyRoom = out.room() - native.deferred.length
+      if (text && replyRoom > 0) for (const bubble of toBubbles(text, replyRoom)) await out.send({ text: bubble, replyTo: threadReply })
       // Polls and card stacks go last, so they arrive under the text that sets them up.
       out.bubbles.push(...native.deferred.map(d => ({ text: `[${d.name}]` })))
-      await sendFindings(db, out, state.brief.slice(0, Math.max(0, out.room())))
-      if (out.room() > 0) await deliverPending(db, workspaceId, out)
+      if (out.room() > 0 && !state.sent) await deliverPending(db, workspaceId, out)
       for (const d of native.deferred) await d.run().catch(error => console.warn('native_failed', d.name, error instanceof Error ? error.message : error))
     }
 
