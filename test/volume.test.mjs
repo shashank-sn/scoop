@@ -19,7 +19,7 @@ test('quiet hours are 22:00 to 08:00 local', () => {
 })
 
 test('phone country code gives a starting time zone', () => {
-  assert.equal(guessTz('+919876543210'), 'Asia/Kolkata')
+  assert.equal(guessTz('+910000000000'), 'Asia/Kolkata')
   assert.equal(guessTz('+15555550199'), 'America/Los_Angeles')
   assert.equal(guessTz('+4420'), 'Europe/London')
   assert.equal(guessTz('someone@example.com'), 'UTC')

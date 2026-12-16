@@ -10,7 +10,7 @@
     {
       "binding": "DB",
       "database_name": "scoop",
-      // Account "Shashank Ships". Apply schema with `npx wrangler d1 migrations apply scoop --remote`.
+      // Apply schema with `npx wrangler d1 migrations apply scoop --remote`.
       "database_id": "f07d4c84-74c3-48e6-911b-3987d9b79820",
       "migrations_dir": "migrations"
     }
