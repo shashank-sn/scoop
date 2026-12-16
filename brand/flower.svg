@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 770" width="1400" height="1540">
+  <defs>
+    <pattern id="p" width="70" height="70" patternUnits="userSpaceOnUse">
+      <g fill="#E9E5FB">
+        <g transform="translate(17 17)"><ellipse rx="3" ry="8" /><ellipse rx="3" ry="8" transform="rotate(60)"/><ellipse rx="3" ry="8" transform="rotate(120)"/></g>
+        <circle cx="52" cy="52" r="3"/>
+      </g>
+    </pattern>
+  </defs>
+  <rect width="700" height="770" fill="#FDFCFF"/>
+  <rect width="700" height="770" fill="url(#p)"/>
+
+  <path fill="#7B6CE0" d="
+    M 230 128
+    C 268 112, 318 190, 341 268
+    C 350 200, 377 126, 410 122
+    C 446 119, 455 182, 448 244
+    C 446 264, 444 280, 441 295
+    C 480 254, 528 226, 570 229
+    C 605 232, 618 266, 598 302
+    C 576 344, 535 386, 498 410
+    C 545 423, 614 480, 619 522
+    C 624 562, 579 571, 515 550
+    C 540 582, 553 624, 545 650
+    C 532 688, 479 678, 444 640
+    C 427 621, 412 600, 402 581
+    C 390 625, 367 668, 335 668
+    C 304 668, 296 620, 298 563
+    C 266 596, 210 620, 170 612
+    C 128 603, 122 570, 143 535
+    C 155 515, 171 499, 186 489
+    C 138 487, 90 456, 87 409
+    C 84 357, 142 325, 229 343
+    C 202 287, 190 220, 197 180
+    C 202 151, 213 134, 230 128 Z"/>
+
+  <g transform="translate(298 411) rotate(-22)"><ellipse rx="31" ry="45" fill="#fff"/><ellipse cx="4" cy="-2" rx="26" ry="38" fill="#0B0713"/></g>
+  <circle cx="307" cy="387" r="7.5" fill="#fff"/>
+  <g transform="translate(418 391) rotate(-20)"><ellipse rx="31" ry="46" fill="#fff"/><ellipse cx="4" cy="-2" rx="26" ry="39" fill="#0B0713"/></g>
+  <circle cx="427" cy="366" r="8" fill="#fff"/>
+  <path d="M 356 450 C 359 465, 377 467, 380 449" fill="none" stroke="#0B0713" stroke-width="7" stroke-linecap="round"/>
+</svg>
