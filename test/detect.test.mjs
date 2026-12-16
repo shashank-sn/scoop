@@ -59,9 +59,16 @@ test('disliked kinds rank lower', () => {
   assert.equal(detect(ms, { now, mode: 'shift', disliked: { leak: 2 } })[0].kind, 'demand')
 })
 
-test('press outlets repeating a story are not seeding', () => {
+test('press outlets repeating a story are not a customer complaint', () => {
   const ms = [1, 2].map(h => m('competitor:Jira', h, { intent: 'complaining', sentiment: 'negative', author: 'itsfoss', voice: 'press' }))
-  assert.deepEqual(detect(ms, { now, mode: 'shift' })[0].seeding, [])
+  assert.equal(detect(ms, { now, mode: 'shift' }).length, 0)
+})
+
+test('showcase pages that like the design are not praise; recommendations from people are', () => {
+  const gallery = [1, 2, 3].map(h => m('brand', h, { intent: 'other', sentiment: 'positive', voice: 'vendor' }))
+  assert.equal(detect(gallery, { now, mode: 'snapshot' }).length, 0)
+  const fans = [1, 2].map(h => m('brand', h, { intent: 'recommending', sentiment: 'positive', voice: 'customer', author: `u${h}` }))
+  assert.equal(detect(fans, { now, mode: 'snapshot' })[0].kind, 'praise')
 })
 
 test('snapshot reads the whole month and accepts single mentions', () => {

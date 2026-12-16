@@ -86,11 +86,14 @@ export function detect(all: TaggedMention[], opts: DetectOptions): Cluster[] {
   for (const [about, group] of Object.entries(groupBy(mentions, m => m.about))) {
     const recent = group.filter(isRecent)
     const base = group.filter(isBase)
-    const unhappy = recent.filter(m => m.intent === 'switching' || m.intent === 'complaining' || m.sentiment === 'negative')
+    // Findings come from people with skin in the game: buyers, users and switchers. Vendors, press and
+    // showcase pages (a landing page in a design gallery) don't count as complaints or praise.
+    const person = (m: TaggedMention) => m.voice !== 'vendor' && m.voice !== 'press'
+    const unhappy = recent.filter(m => person(m) && (m.intent === 'switching' || m.intent === 'complaining' || (m.sentiment === 'negative' && m.intent !== 'announcing')))
 
     if (about === 'brand') {
       if (unhappy.length >= min) push('leak', about, unhappy, base.filter(m => m.sentiment === 'negative').length)
-      const fans = recent.filter(m => m.intent === 'recommending' || m.sentiment === 'positive')
+      const fans = recent.filter(m => person(m) && m.intent === 'recommending')
       if (fans.length >= Math.max(2, min)) push('praise', about, fans, 0)
       if (opts.mode === 'shift' && recent.length >= 4 && base.length >= 4) {
         const share = (ms: TaggedMention[]) => ms.filter(m => m.sentiment === 'negative').length / ms.length

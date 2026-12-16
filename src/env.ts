@@ -25,6 +25,6 @@ export type Env = {
 export type Job =
   | { type: 'turn'; turn: import('@onkeiki/channels').KeikiTurn; turnToken: string }
   /** One phase of a scan (src/scan.ts). asked: the user asked for it, so results go out right away. */
-  | { type: 'scan'; brandId: number; phase?: 'warm' | 'fast' | 'rest'; first?: boolean; asked?: boolean }
+  | { type: 'scan'; brandId: number; phase?: 'warm' | 'fast' | 'ai' | 'rest'; first?: boolean; asked?: boolean }
   /** One link of the background chain (src/tick.ts). */
   | { type: 'tick'; token: string }
