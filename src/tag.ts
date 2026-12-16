@@ -22,6 +22,7 @@ async function tagBatch(env: Env, db: D1Database, brand: Brand, batch: MentionRo
   {
     const tags = await json<Tag[]>(
       env,
+      'tag',
       `You label social mentions for a market intelligence agent.
 Brand: ${brand.name}. Sells: ${brand.sells ?? 'unknown'}. Buyer: ${brand.buyer ?? 'unknown'}. Competitors: ${brand.competitors.join(', ') || 'none'}.
 For each item return {id, relevant, sentiment, intent, theme, voice}:
@@ -31,7 +32,6 @@ For each item return {id, relevant, sentiment, intent, theme, voice}:
 - theme: 1 to 3 lowercase words naming what it is about, like "pricing", "support", "outage", "ai features", "onboarding", "alternatives".
 - voice: who wrote it: ${VOICES.join(' | ')}.`,
       JSON.stringify(batch.map(m => ({ id: m.id, about: m.about, source: m.source, title: m.title, text: m.snippet?.slice(0, 300) ?? '' }))),
-      { cheap: true },
     ).catch(() => null)
     if (!Array.isArray(tags)) return 0
     const valid = tags.filter(t => batch.some(m => m.id === t.id))

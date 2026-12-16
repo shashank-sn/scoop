@@ -1,6 +1,6 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import { getBrand, saveBrand, setAlerts, type Brand } from './db'
+import { getBrand, remember, saveBrand, setAlerts, type Brand } from './db'
 import type { Env } from './env'
 import { onboardingTools } from './onboard'
 import { perception, searchMentions } from './perceive'
@@ -76,6 +76,29 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
         return b ? perception(env.DB, b, days) : needBrand
       },
     }),
+    ai_visibility: tool({
+      description:
+        'What AI answer engines (ChatGPT, Perplexity, Google AI Overview) said for their buyer questions on the latest check: who they named, in what order, with links. Real engine answers, not a simulation.',
+      inputSchema: z.object({}),
+      execute: async () => {
+        const b = await brand()
+        if (!b) return needBrand
+        const rows = await env.DB.prepare(
+          'SELECT engine, question, named, others, url, run_at FROM ai_answer WHERE brand_id = ? ORDER BY id DESC LIMIT 12',
+        )
+          .bind(b.id)
+          .all<{ engine: string; question: string; named: string; others: string; url: string | null; run_at: string }>()
+        if (!rows.results.length) return 'No AI answer check yet. scan_now runs one.'
+        return rows.results.map(r => ({
+          engine: r.engine,
+          question: r.question,
+          named_in_order: JSON.parse(r.named),
+          other_brands_named: JSON.parse(r.others),
+          link: r.url,
+          checked: r.run_at,
+        }))
+      },
+    }),
     search_mentions: tool({
       description:
         'Search stored mentions. Turn their question into filters: "people leaving paddle" = about paddle, intent switching. Answer with the links.',
@@ -106,6 +129,14 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
           .bind(relevant === undefined ? null : relevant ? 1 : 0, sentiment ?? null, id, workspaceId)
           .run()
         return 'fixed'
+      },
+    }),
+    remember: tool({
+      description: 'Keep something they told you for later: their name, role, goals, how they like updates, a rival to ignore.',
+      inputSchema: z.object({ note: z.string().max(200) }),
+      execute: async ({ note }) => {
+        await remember(env.DB, workspaceId, note)
+        return 'noted'
       },
     }),
     set_alerts: tool({

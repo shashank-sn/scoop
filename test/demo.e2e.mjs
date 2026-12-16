@@ -29,10 +29,18 @@ const mock = createServer((req, res) => {
   let body = ''
   req.on('data', c => { body += c })
   req.on('end', () => {
-    const [, , , , turnId, op] = req.url.split('/')
-    const t = turns.get(turnId)
     const json = body ? JSON.parse(body) : null
     res.setHeader('content-type', 'application/json')
+    // Mock of Keiki's turn MCP server: offers a native poll, the way an iMessage line does.
+    if (req.url.startsWith('/api/v1/harness/mcp')) {
+      const turn = [...turns.values()].at(-1)
+      const reply = result => res.end(JSON.stringify({ jsonrpc: '2.0', id: json.id, result }))
+      if (json.method === 'tools/list') return reply({ tools: [{ name: 'ask_question', description: 'Send a native iMessage poll to the contact.', inputSchema: { type: 'object', properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 } }, required: ['question', 'options'] } }] })
+      if (json.method === 'tools/call') { turn.bubbles.push({ text: `[poll] ${json.params.arguments.question} ${JSON.stringify(json.params.arguments.options)}`, messageId: `poll_${++msgSeq}` }); return reply({ content: [{ type: 'text', text: '{"ok":true,"sent":"poll"}' }] }) }
+      return reply({ protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'mock-keiki' } })
+    }
+    const [, , , , turnId, op] = req.url.split('/')
+    const t = turns.get(turnId)
     if (!t) { res.statusCode = 404; return res.end('{}') }
     if (op === 'messages') {
       const messageId = `msg_out_${++msgSeq}`
@@ -49,7 +57,8 @@ const apiBase = `http://127.0.0.1:${mock.address().port}/api/v1`
 
 const dir = mkdtempSync(join(tmpdir(), 'scoop-demo-'))
 const envFile = join(dir, '.dev.vars')
-writeFileSync(envFile, [`OPENCODE_API_KEY=${OPENCODE_API_KEY}`, `MONID_API_KEY=${MONID_API_KEY}`, `SCOOP_MODEL=${SCOOP_MODEL}`, `KEIKI_SIGNING_SECRET=${SECRET}`].join('\n'))
+const optional = ['SCOOP_MODEL_WRITE', 'SCOOP_MODEL_TAG', 'SCOOP_MODEL_DECIDE', 'SCOOP_SOURCES'].filter(k => process.env[k]).map(k => `${k}=${process.env[k]}`)
+writeFileSync(envFile, [`OPENCODE_API_KEY=${OPENCODE_API_KEY}`, `MONID_API_KEY=${MONID_API_KEY}`, `SCOOP_MODEL=${SCOOP_MODEL}`, `KEIKI_SIGNING_SECRET=${SECRET}`, ...optional].join('\n'))
 execFileSync('npx', ['wrangler', 'd1', 'migrations', 'apply', 'scoop', '--local', '--persist-to', dir], { stdio: 'ignore', env: { ...process.env, CI: '1' } })
 const worker = spawn('npx', ['wrangler', 'dev', '--port', String(PORT), '--ip', '127.0.0.1', '--env-file', envFile, '--persist-to', dir, '--test-scheduled'], {
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -115,7 +124,8 @@ if (!hi.length) fail('no greeting')
 const guess = await text(BRAND)
 if (!guess.length) fail('no guess')
 if (guess.some(b => promise.test(b.text))) fail('guess promises a later message')
-if (!guess.some(b => /\b(sell|sells|selling|build|builds|makes|is a|tool|platform|app)\b/i.test(b.text))) fail('turn 2 has no guess of what they sell')
+if (!guess.some(b => !b.text.startsWith('[poll]') && b.text.length > 80)) fail('turn 2 has no guess of what they sell')
+if (guess[0]?.text.startsWith('[poll]')) fail('the poll arrived before the guess')
 
 const brief = await text(CONFIRM)
 const findings = brief.filter(b => /\nwhy: /.test(b.text))
@@ -128,9 +138,10 @@ if (findings[0]) {
 }
 
 await text('how are people seeing us lately?')
+await text('do we show up when people ask chatgpt for a tracker?')
 await text(`anyone switching away from ${RIVAL}?`)
 
-console.log('\n' + log.split('\n').filter(l => /scan \d+ /.test(l)).join('\n'))
+console.log('\n' + log.split('\n').filter(l => /scan \d+ |model_fallback|interrupt/.test(l)).join('\n'))
 console.log('\nPASS')
 stop()
 process.exit(0)

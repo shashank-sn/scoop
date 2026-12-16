@@ -5,6 +5,7 @@ CREATE TABLE workspace (
   id TEXT PRIMARY KEY,               -- Keiki conversationId
   agent_id TEXT NOT NULL,            -- Keiki agent, for proactive notices
   alerts TEXT NOT NULL DEFAULT 'urgent', -- urgent (text me when it matters) | daily | weekly | off
+  notes TEXT NOT NULL DEFAULT '[]',  -- JSON array: things they told Scoop to remember (name, tone, goals)
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -19,6 +20,7 @@ CREATE TABLE brand (
   competitors TEXT NOT NULL DEFAULT '[]',   -- JSON array of names
   confirmed INTEGER NOT NULL DEFAULT 0,
   last_scan_at TEXT,
+  last_ai_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (workspace_id, name)
 );
@@ -81,3 +83,17 @@ CREATE TABLE usage (
   monid_usd REAL NOT NULL DEFAULT 0,
   PRIMARY KEY (workspace_id, month)
 );
+
+-- AEO/GEO: what AI answer engines say when a buyer asks a category question.
+CREATE TABLE ai_answer (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  brand_id INTEGER NOT NULL,
+  engine TEXT NOT NULL,              -- chatgpt | perplexity | google_ai_overview
+  question TEXT NOT NULL,
+  named TEXT NOT NULL,               -- JSON array of tracked names in order of first mention
+  others TEXT NOT NULL DEFAULT '[]', -- JSON array of other brands the engine named (ChatGPT only)
+  url TEXT,                          -- where a person can check the answer, or its first cited source
+  excerpt TEXT,
+  run_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX ai_answer_brand ON ai_answer (brand_id, run_at);

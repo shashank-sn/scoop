@@ -1,12 +1,13 @@
 import { getBrandById } from './db'
 import type { Env } from './env'
+import { interruptProbability } from './model'
 import { notify } from './notify'
 import { runScan } from './scan'
 
 // Background schedule (wrangler.jsonc triggers):
 // - every 30 minutes: queue a scan for each brand that is due; text first only for urgent findings
 // - 03:30 UTC (9:00 IST): daily texts for workspaces on daily alerts, Mondays for weekly
-const URGENT = new Set(['leak', 'rival_heat', 'opening', 'sentiment_drop'])
+const URGENT = new Set(['leak', 'rival_heat', 'opening', 'sentiment_drop', 'ai_gap', 'ai_rival_rise'])
 const BRANDS_PER_TICK = 20
 
 export async function scheduled(cron: string, env: Env) {
@@ -27,7 +28,12 @@ export async function scanJob(env: Env, brandId: number) {
   const brand = await getBrandById(env.DB, brandId)
   if (!brand) return
   const result = await runScan(env, brand)
-  if (!result.findings.some(f => URGENT.has(f.kind))) return
+  const urgent = result.findings.filter(f => URGENT.has(f.kind))
+  if (!urgent.length) return
+  // A decision model gets the last word on interrupting someone; without one, urgent kinds text.
+  const p = await interruptProbability(env, `Brand: ${brand.name}, sells ${brand.sells} to ${brand.buyer}.\n${urgent.map(f => f.body).join('\n\n')}`)
+  console.log('interrupt', brandId, p)
+  if (p !== null && p < 0.55) return
   const ws = await env.DB.prepare('SELECT agent_id, alerts FROM workspace WHERE id = ?').bind(brand.workspace_id).first<{ agent_id: string; alerts: string }>()
   if (ws?.alerts === 'urgent') console.log('notice', brandId, await notify(env, ws.agent_id, brand.workspace_id, 'scoop: something needs a look'))
 }

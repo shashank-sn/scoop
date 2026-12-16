@@ -10,6 +10,7 @@ export type Brand = {
   competitors: string[]
   confirmed: number
   last_scan_at: string | null
+  last_ai_at: string | null
 }
 
 export type Query = { id: number; brand_id: number; text: string; about: string }
@@ -19,7 +20,14 @@ export async function ensureWorkspace(db: D1Database, id: string, agentId: strin
 }
 
 export async function getWorkspace(db: D1Database, id: string) {
-  return db.prepare('SELECT id, agent_id, alerts FROM workspace WHERE id = ?').bind(id).first<{ id: string; agent_id: string; alerts: string }>()
+  const row = await db.prepare('SELECT id, agent_id, alerts, notes FROM workspace WHERE id = ?').bind(id).first<{ id: string; agent_id: string; alerts: string; notes: string }>()
+  return row ? { ...row, notes: JSON.parse(row.notes || '[]') as string[] } : null
+}
+
+export async function remember(db: D1Database, id: string, note: string) {
+  const ws = await getWorkspace(db, id)
+  const notes = [...(ws?.notes ?? []).filter(n => n !== note), note].slice(-12)
+  await db.prepare('UPDATE workspace SET notes = ? WHERE id = ?').bind(JSON.stringify(notes), id).run()
 }
 
 export async function setAlerts(db: D1Database, id: string, alerts: string) {

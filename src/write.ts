@@ -14,6 +14,9 @@ export const EMOJI: Record<Kind, string> = {
   demand: '🙋',
   sentiment_drop: '📉',
   praise: '💚',
+  ai_gap: '🤖',
+  ai_rival_rise: '🤖',
+  ai_lead: '🤖',
 }
 
 const MEANING: Record<Kind, string> = {
@@ -23,6 +26,9 @@ const MEANING: Record<Kind, string> = {
   demand: 'buyers asking for a recommendation in the category, a chance to show up',
   sentiment_drop: "sentiment about the user's brand getting worse",
   praise: 'people recommending the brand, worth amplifying',
+  ai_gap: 'AI answer engines (ChatGPT, Perplexity, Google AI Overview) name a competitor for a buyer question and leave the brand out',
+  ai_rival_rise: 'a competitor now shows up in more AI answer engine answers, or first, than last time',
+  ai_lead: 'AI answer engines name the brand first for a buyer question',
 }
 
 export type Written = { cluster: Cluster; body: string }
@@ -40,9 +46,11 @@ export async function writeFindings(env: Env, brand: Brand, clusters: Cluster[])
     who: c.voices,
     repeated_authors: c.seeding,
     evidence: c.evidence.map(m => ({ title: m.title, source: hostOf(m.url), sentiment: m.sentiment, intent: m.intent })),
+    ...(c.kind.startsWith('ai_') ? { note: 'mentions = number of AI answers checked; say how many of them name whom, e.g. "named in 4 of 6 answers"' } : {}),
   }))
   const out = await json<{ i: number; what: string; why: string; do: string }[]>(
     env,
+    'write',
     `You write findings for the team that runs ${brand.name}, which sells ${brand.sells ?? 'unknown'} to ${brand.buyer ?? 'unknown'}.
 The reader works at ${brand.name}. Actions are for them: marketing, product, support or sales moves by ${brand.name},
 never advice to a customer. A competitor's customers leaving is a chance for ${brand.name} to win them.

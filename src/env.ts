@@ -4,10 +4,12 @@ export type Env = {
   /** Turns and background scans run as queue jobs: Workers stop waitUntil work 30s after the response. */
   JOBS: Queue<Job>
   OPENCODE_API_KEY: string
-  /** Required. No default: the model is chosen from what the OpenCode key can call (SCOPE.md section 12). */
+  /** Required. Chat model id(s), comma list with fallback. Never hardcoded (SCOPE.md section 12). */
   SCOOP_MODEL?: string
-  /** Optional cheaper model for batch tagging. Falls back to SCOOP_MODEL. */
-  SCOOP_TAG_MODEL?: string
+  /** Model routing, comma lists with fallback (see src/model.ts). */
+  SCOOP_MODEL_WRITE?: string
+  SCOOP_MODEL_TAG?: string
+  SCOOP_MODEL_DECIDE?: string
   OPENCODE_BASE_URL?: string
   KEIKI_SIGNING_SECRET?: string
   /** Optional. Lets a sweep start a turn with a notice, so alerts arrive without the user texting first. */

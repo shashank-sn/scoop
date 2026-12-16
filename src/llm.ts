@@ -1,29 +1,23 @@
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { generateText } from 'ai'
 import type { Env } from './env'
-import { model } from './model'
+import { withFallback, type Role } from './model'
 
-/** Cheap model for batch work; falls back to the chat model. */
-function tagModel(env: Env) {
-  if (!env.SCOOP_TAG_MODEL) return model(env)
-  const provider = createOpenAICompatible({
-    name: 'opencode',
-    baseURL: env.OPENCODE_BASE_URL || 'https://opencode.ai/inference/openai/v1',
-    apiKey: env.OPENCODE_API_KEY,
-  })
-  return provider.chatModel(env.SCOOP_TAG_MODEL)
-}
-
-/** One model call that must return JSON. Returns null when the output can't be parsed. */
-export async function json<T>(env: Env, system: string, prompt: string, opts: { cheap?: boolean; timeoutMs?: number } = {}): Promise<T | null> {
-  const result = await generateText({
-    model: opts.cheap ? tagModel(env) : model(env),
-    instructions: `${system}\nReply with JSON only. No prose, no code fences.`,
-    prompt,
-    temperature: 0.2,
-    abortSignal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
-  })
-  return parseJson<T>(result.text)
+/** One model call that must return JSON, on the role's models with fallback. Null when nothing parses. */
+export async function json<T>(env: Env, role: Role, system: string, prompt: string, opts: { timeoutMs?: number } = {}): Promise<T | null> {
+  return withFallback(env, role, async m => {
+    const result = await generateText({
+      model: m,
+      instructions: `${system}\nReply with JSON only. No prose, no code fences.`,
+      prompt,
+      temperature: 0.2,
+      // Batch jobs don't need long thinking; models that don't support the knob ignore it.
+      providerOptions: role === 'tag' ? { opencode: { reasoningEffort: 'low' } } : undefined,
+      abortSignal: AbortSignal.timeout(opts.timeoutMs ?? 60_000),
+    })
+    const parsed = parseJson<T>(result.text)
+    if (parsed === null) throw new Error('unparseable_json')
+    return parsed
+  }).catch(() => null)
 }
 
 export function parseJson<T>(text: string): T | null {

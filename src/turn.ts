@@ -1,10 +1,11 @@
 import { completeWithRetry, createTurnClient, keikiMessagesPrompt, type KeikiTurn } from '@onkeiki/channels'
 import { generateText, isStepCount, type ModelMessage } from 'ai'
-import { ensureWorkspace, findingByMessage, getBrand, markDelivered, pendingFindings } from './db'
+import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, markDelivered, pendingFindings } from './db'
 import type { Env } from './env'
-import { model } from './model'
+import { withFallback } from './model'
 import { prefetchSite, siteContext } from './onboard'
 import { instructions } from './persona'
+import { channelTools, KeikiMcp } from './mcp'
 import { Outbox, toBubbles } from './send'
 import { scoopTools, type TurnState } from './tools'
 
@@ -30,6 +31,8 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     const userText = userMessages.map(m => m.text).join('\n')
     const brand = await getBrand(db, workspaceId)
     const context: string[] = []
+    const ws = await getWorkspace(db, workspaceId)
+    if (ws?.notes.length) context.push(`Things they asked you to remember:\n${ws.notes.join('\n')}`)
     if (brand) {
       context.push(
         `What you know about them: ${brand.name}${brand.url ? ` (${brand.url})` : ''} sells ${brand.sells}. Buyer: ${brand.buyer}. ` +
@@ -47,7 +50,8 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
       const rows = ids.length
         ? (await db.prepare(`SELECT title, url FROM mention WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all<{ title: string; url: string }>()).results
         : []
-      context.push(`They are replying to this finding you sent:\n${finding.body}\nIts sources:\n${rows.map(r => `${r.title} ${r.url}`).join('\n')}`)
+      const sources = rows.length ? rows.map(r => `${r.title} ${r.url}`).join('\n') : 'the link in the finding (it came from AI answer engines)'
+      context.push(`They are replying to this finding you sent:\n${finding.body}\nIts sources:\n${sources}`)
     }
     const site = await prefetchSite(userText)
     if (site) context.push(siteContext(site))
@@ -64,24 +68,37 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
         await client.typing()
       },
     }
-    const result = await generateText({
-      model: model(env),
+    // Native iMessage polls and card carousels, when Keiki offers them on this turn.
+    const native = await channelTools(new KeikiMcp(turn.keiki.mcpUrl, turnToken))
+    if (Object.keys(native.tools).length) context.push(`Native iMessage tools on this line: ${Object.keys(native.tools).join(', ')}.`)
+    const result = await withFallback(env, 'chat', m => generateText({
+      model: m,
       instructions: [instructions, turn.instructions, ...context].filter(Boolean).join('\n\n'),
       messages: [...history, { role: 'user', content: keikiMessagesPrompt(turn.messages) }],
-      tools: scoopTools(env, workspaceId, state),
+      tools: { ...scoopTools(env, workspaceId, state), ...native.tools },
       stopWhen: isStepCount(6),
       abortSignal: AbortSignal.timeout(Math.max(1_000, Date.parse(turn.deadline) - Date.now() - 5_000)),
-    })
+    }))
 
     // Text can come with a tool call in an early step ("looks like X..." + save_brand), so keep every step's text.
-    const text = result.steps.map(step => step.text.trim()).filter(Boolean).join('\n\n')
+    const parts: string[] = []
+    for (const step of result.steps) {
+      for (const para of step.text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)) {
+        if (!parts.some(seen => seen.toLowerCase() === para.toLowerCase())) parts.push(para)
+      }
+    }
+    const text = parts.join('\n\n')
     if (!text && !state.brief.length) throw new Error('empty_model_reply')
     if (!turn.silent) {
       const threadReply = finding?.message_id ?? undefined
-      const replyRoom = Math.max(1, out.max - Math.min(state.brief.length, 2))
+      const nativeCount = native.deferred.length
+      const replyRoom = Math.max(1, out.max - nativeCount - Math.min(state.brief.length, 2))
       for (const bubble of toBubbles(text, replyRoom)) await out.send({ text: bubble, replyTo: threadReply })
-      await sendFindings(db, out, state.brief)
+      // Polls and card stacks go last, so they arrive under the text that sets them up.
+      out.bubbles.push(...native.deferred.map(d => ({ text: `[${d.name}]` })))
+      await sendFindings(db, out, state.brief.slice(0, Math.max(0, out.room())))
       if (out.room() > 0) await deliverPending(db, workspaceId, out)
+      for (const d of native.deferred) await d.run().catch(error => console.warn('native_failed', d.name, error instanceof Error ? error.message : error))
     }
 
     await completeWithRetry(client, {

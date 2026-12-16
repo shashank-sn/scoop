@@ -1,3 +1,4 @@
+import { aeoClusters, runAeo } from './aeo'
 import { addUsage, dislikedKinds, getQueries, mentionsSince, untagged, type Brand } from './db'
 import { detect, titleKey, type Cluster } from './detect'
 import type { Env } from './env'
@@ -40,8 +41,12 @@ export async function runScan(env: Env, brand: Brand, opts: { first?: boolean; m
   let costUsd = 0
   let calls = 0
   const found: (RawMention & { about: string })[] = []
+  // AEO/GEO runs beside the social searches: on the first scan and then about once a day.
+  const aiDue = !brand.last_ai_at || Date.now() - Date.parse(`${brand.last_ai_at.replace(' ', 'T')}Z`) > 20 * 3_600_000
+  const aiQuestions = aiDue ? queries.filter(q => q.about === 'category').map(q => q.text) : []
+  const aiRun = aiQuestions.length ? runAeo(env, brand, aiQuestions).catch(() => null) : Promise.resolve(null)
   // Keep one scan inside the Workers Free subrequest budget (50 per invocation).
-  plan.splice(30)
+  plan.splice(aiQuestions.length ? 24 : 30)
   await pool(plan, 10, async step => {
     try {
       const r = await search(env, step.source, step.q, fresh)
@@ -54,6 +59,8 @@ export async function runScan(env: Env, brand: Brand, opts: { first?: boolean; m
     }
   })
   lap(`searched ${plan.length} queries`)
+  const ai = await aiRun
+  if (ai) ((costUsd += ai.costUsd), (calls += ai.calls))
   await addUsage(db, brand.workspace_id, calls, costUsd)
 
   let newMentions = 0
@@ -78,6 +85,7 @@ export async function runScan(env: Env, brand: Brand, opts: { first?: boolean; m
   const mentions = (await mentionsSince(db, brand.id, since)).filter(m => m.tagged)
   const disliked = await dislikedKinds(db, brand.workspace_id)
   let clusters = detect(mentions, { now: new Date(), mode: first ? 'snapshot' : 'shift', disliked })
+  if (ai?.answers) clusters = [...(await aeoClusters(db, brand)), ...clusters].sort((a, b) => b.score - a.score)
   clusters = await unseen(db, brand.id, clusters)
   const written = await writeFindings(env, brand, clusters.slice(0, opts.maxFindings ?? (first ? 3 : 2)))
 

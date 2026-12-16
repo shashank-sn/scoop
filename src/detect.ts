@@ -20,7 +20,7 @@ export type TaggedMention = {
   relevant?: number | null
 }
 
-export type Kind = 'leak' | 'opening' | 'demand' | 'rival_heat' | 'sentiment_drop' | 'praise'
+export type Kind = 'leak' | 'opening' | 'demand' | 'rival_heat' | 'sentiment_drop' | 'praise' | 'ai_gap' | 'ai_rival_rise' | 'ai_lead'
 
 export type Cluster = {
   key: string
@@ -45,7 +45,7 @@ export type DetectOptions = {
 }
 
 const DAY = 86_400_000
-const WEIGHT: Record<Kind, number> = { leak: 3, opening: 2.5, rival_heat: 2.2, sentiment_drop: 2.5, demand: 2, praise: 1 }
+const WEIGHT: Record<Kind, number> = { leak: 3, opening: 2.5, rival_heat: 2.2, sentiment_drop: 2.5, demand: 2, praise: 1, ai_gap: 3, ai_rival_rise: 3, ai_lead: 1 }
 
 export function detect(all: TaggedMention[], opts: DetectOptions): Cluster[] {
   const now = opts.now.getTime()
@@ -62,7 +62,8 @@ export function detect(all: TaggedMention[], opts: DetectOptions): Cluster[] {
     const theme = topTheme(group)
     const voices = count(group.map(m => m.voice || 'unknown'))
     // Repeated people (not outlets or bots) inside one cluster may be seeding. It's an inference.
-    const people = group.filter(m => m.author && !/automoderator|\[deleted\]/i.test(m.author) && m.voice !== 'press' && m.voice !== 'vendor')
+    // Only recommendations can be seeded; people asking or complaining twice are just people.
+    const people = group.filter(m => m.intent === 'recommending' && m.author && !/automoderator|\[deleted\]/i.test(m.author) && m.voice !== 'press' && m.voice !== 'vendor')
     const authors = count(people.map(m => m.author!))
     const seeding = Object.entries(authors).filter(([, n]) => n >= 2).map(([a]) => a)
     const negative = group.filter(m => m.sentiment === 'negative').length
