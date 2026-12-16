@@ -5,7 +5,7 @@
 // SCOOP_MODEL in the environment. Nothing is sent to Keiki or to a phone.
 //
 //   OPENCODE_API_KEY=... SCOOP_MODEL=glm-5.3-flash npm run test:loop
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHmac, randomBytes } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -53,7 +53,9 @@ writeFileSync(envFile, [
   process.env.MONID_API_KEY ? `MONID_API_KEY=${process.env.MONID_API_KEY}` : '',
 ].join('\n'))
 
-const worker = spawn('npx', ['wrangler', 'dev', '--port', String(WORKER_PORT), '--ip', '127.0.0.1', '--env-file', envFile], {
+// A fresh local D1 with the schema, so the turn can create its workspace.
+execFileSync('npx', ['wrangler', 'd1', 'migrations', 'apply', 'scoop', '--local', '--persist-to', dir], { stdio: 'ignore', env: { ...process.env, CI: '1' } })
+const worker = spawn('npx', ['wrangler', 'dev', '--port', String(WORKER_PORT), '--ip', '127.0.0.1', '--env-file', envFile, '--persist-to', dir], {
   stdio: ['ignore', 'pipe', 'pipe'],
   detached: true, // own process group, so stopping it also stops workerd
 })
@@ -114,13 +116,13 @@ if (calls.length) fail('forged request reached the turn API')
 const accepted = await push(sign(rawBody, SIGNING_SECRET))
 if (accepted.status !== 202) fail(`signed request got ${accepted.status}, want 202`)
 
-// 3. ... and the Worker sends one model reply, then completes the turn.
+// 3. ... and the Worker sends the model reply as one to three bubbles, then completes the turn.
 const complete = await Promise.race([completed, new Promise(r => setTimeout(() => r(null), 90_000))])
 if (!complete) fail('turn was not completed within 90 seconds')
 const messages = calls.filter(c => c.path.endsWith('/messages'))
 if (complete.body.status !== 'completed') fail(`turn completed as ${complete.body.status}: ${complete.body.error}`)
-if (messages.length !== 1) fail(`want 1 reply, got ${messages.length}`)
-const reply = messages[0].body.text
+if (messages.length < 1 || messages.length > 3) fail(`want 1-3 reply bubbles, got ${messages.length}`)
+const reply = messages.map(m => m.body.text).join('\n\n')
 if (typeof reply !== 'string' || !reply.trim()) fail('reply text is empty')
 // Turn 1 must hold the guess itself: Scoop can't text first, so a promise to come back is a dead end.
 if (/\b(i'?ll|i will|let me) (read|check|look|dig|get back|come back)|come back (to you|with)|get back to you/i.test(reply)) fail(`reply promises a later message: ${reply}`)
