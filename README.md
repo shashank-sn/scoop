@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="brand/readme/banner.svg" alt="Scoop: a market intelligence analyst you text on iMessage. Decisions, not mentions." width="100%">
+</p>
+
 # Scoop
 
 **A market intelligence analyst you text on iMessage.**
@@ -48,21 +52,9 @@ https://www.reddit.com/r/email/comments/1yhmm7t/mailgun_alternative_for_specific
 
 ## How it works
 
-```mermaid
-flowchart LR
-  phone[iPhone / iMessage] <--> keiki[Keiki]
-  keiki -- signed turn, push mode --> turn["Worker /keiki/turn"]
-  turn -- model + tools --> opencode[OpenCode models]
-  turn -- reply bubbles, typing, tapbacks --> keiki
-  turn -- start scan --> queue[(Queue)]
-  queue --> scan[Scan jobs]
-  scan -- reddit, news, web, X, AI engines --> monid[Monid]
-  scan -- tag, detect, write --> opencode
-  scan --> d1[(D1)]
-  turn --> d1
-  scan -- notice: findings ready --> keiki
-  tick[Self-tick every 30 min] --> queue
-```
+<p align="center">
+  <img src="brand/readme/how-it-works.svg" alt="How Scoop works: iPhone to Keiki to a Cloudflare Worker that chats on OpenCode models and keeps state in D1. The Worker starts scans on a Queue (self-ticking every 30 minutes). Scan jobs pull reddit, news, web, X and AI engine answers from Monid, tag and write findings with OpenCode, store them in D1, and send a notice through Keiki so Scoop can text first." width="100%">
+</p>
 
 1. **Conversation.** Scoop is a Keiki agent in external harness mode. Keiki pushes each iMessage turn to a Cloudflare Worker, which runs its own model loop on OpenCode models. Replies go back as separate bubbles, with typing indicators, tapbacks and threaded replies. Each turn has a hard time budget, so a slow model never leaves you hanging.
 2. **Scans.** Scans run as background queue jobs, in phases:
