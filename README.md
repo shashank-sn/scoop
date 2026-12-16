@@ -1,11 +1,14 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="brand/readme/banner-dark.svg">
-  <img alt="Scoop: a market intelligence analyst you text on iMessage" src="brand/readme/banner-light.svg" width="100%">
-</picture>
+<p align="center">
+  <img src="brand/readme/banner.svg" alt="Scoop: a market intelligence analyst you text on iMessage. Decisions, not mentions." width="100%">
+</p>
 
 Scoop gets to know your company the way a person would on a first call. Then it watches how real people, the press and AI answer engines talk about you and your rivals, and texts you only when something needs a decision.
 
 It's built on [Keiki](https://onkeiki.com) (iMessage) and [Monid](https://monid.ai) (data), and runs on Cloudflare Workers.
+
+## The subscription it kills
+
+Brand monitoring is sold as a monthly seat. [Brand24](https://brand24.com/prices/) costs $249 to $699 a month billed monthly (Individual to Business), and it caps you at 3 to 25 keywords. Scoop has no subscription: you pay for the data and model calls a scan uses. Brand24 covers more sources, languages and history, so Scoop doesn't claim parity. It answers a different question: what should I do about this? [SCOPE.md](SCOPE.md#6-competitors-and-pricing) has the full comparison.
 
 ## The idea: decisions, not mentions
 
@@ -49,10 +52,9 @@ https://www.reddit.com/r/email/comments/1yhmm7t/mailgun_alternative_for_specific
 
 ## How it works
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="brand/readme/how-it-works-dark.svg">
-  <img alt="How Scoop works. iMessage on the iPhone talks to Keiki. Keiki sends each signed turn to the Worker at /keiki/turn, which calls OpenCode models with tools, reads and writes D1, starts scans on the Queue, and sends reply bubbles, typing and tapbacks back to Keiki. A self-tick every 30 minutes also feeds the Queue. Scan jobs pull reddit, news, web, X and AI engine answers from Monid, use OpenCode models to tag, detect and write, store results in D1, and send a findings-ready notice to Keiki." src="brand/readme/how-it-works-light.svg" width="100%">
-</picture>
+<p align="center">
+  <img src="brand/readme/how-it-works.svg" alt="How Scoop works: iPhone to Keiki to a Cloudflare Worker that chats on OpenCode models and keeps state in D1. The Worker starts scans on a Queue (self-ticking every 30 minutes). Scan jobs pull reddit, news, web, X and AI engine answers from Monid, tag and write findings with OpenCode, store them in D1, and send a notice through Keiki so Scoop can text first." width="100%">
+</p>
 
 1. **Conversation.** Scoop is a Keiki agent in external harness mode. Keiki pushes each iMessage turn to a Cloudflare Worker, which runs its own model loop on OpenCode models. Replies go back as separate bubbles, with typing indicators, tapbacks and threaded replies. Each turn has a hard time budget, so a slow model never leaves you hanging.
 2. **Scans.** Scans run as background queue jobs, in phases:
@@ -66,6 +68,10 @@ https://www.reddit.com/r/email/comments/1yhmm7t/mailgun_alternative_for_specific
 4. **Detection.** Plain code compares the last 48 hours with the 30 days before. It finds leaks, openings, buyer demand, rival spikes, sentiment drops and shifts in AI answers. Only real people count as unhappy customers or fans, never vendors or press. When the same accounts keep recommending something, Scoop flags it as "may be seeded" and labels that as an inference.
 5. **Writing.** A model turns each cluster into what happened, why it matters to your buyer and what to do. It uses only the evidence and what you told Scoop about your edge. The code adds the link.
 6. **Delivery.** Findings arrive in the reply, or later through Keiki notices when Scoop texts first. Quiet hours, daily caps and a decision model gate every text you didn't ask for. The weekly report is built from stored numbers, never by the model.
+
+## A note on X
+
+The organizers asked builders to avoid X scraping. Scoop's X source goes through Monid's X endpoints, which are scrapers, and it's on in this demo by choice. It's one source of several, and the product doesn't depend on it. To turn it off, set `SCOOP_SOURCES=reddit,news,web` on the Worker.
 
 ## Business use cases
 
