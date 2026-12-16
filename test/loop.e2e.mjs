@@ -21,7 +21,7 @@ if (!OPENCODE_API_KEY || !SCOOP_MODEL) {
 const WORKER_PORT = 8799
 const SIGNING_SECRET = `whsec_test_${randomBytes(16).toString('hex')}`
 const TURN_TOKEN = `ht_test_${randomBytes(16).toString('hex')}`
-const TEXT = 'acme.example'
+const TEXT = process.env.SCOOP_TEST_TEXT || 'stripe.com'
 
 // Mock Keiki turn API: records every call the Worker makes for the turn.
 const calls = []
@@ -50,11 +50,14 @@ writeFileSync(envFile, [
   `SCOOP_MODEL=${SCOOP_MODEL}`,
   `KEIKI_SIGNING_SECRET=${SIGNING_SECRET}`,
   process.env.OPENCODE_BASE_URL ? `OPENCODE_BASE_URL=${process.env.OPENCODE_BASE_URL}` : '',
+  process.env.MONID_API_KEY ? `MONID_API_KEY=${process.env.MONID_API_KEY}` : '',
 ].join('\n'))
 
 const worker = spawn('npx', ['wrangler', 'dev', '--port', String(WORKER_PORT), '--ip', '127.0.0.1', '--env-file', envFile], {
   stdio: ['ignore', 'pipe', 'pipe'],
+  detached: true, // own process group, so stopping it also stops workerd
 })
+const stopWorker = () => { try { process.kill(-worker.pid, 'SIGTERM') } catch {} }
 let workerLog = ''
 worker.stdout.on('data', d => { workerLog += d })
 worker.stderr.on('data', d => { workerLog += d })
@@ -62,7 +65,7 @@ worker.stderr.on('data', d => { workerLog += d })
 const fail = message => {
   console.error(`FAIL: ${message}`)
   console.error('--- wrangler output ---\n' + workerLog.slice(-4000))
-  worker.kill()
+  stopWorker()
   mock.close()
   process.exit(1)
 }
@@ -119,11 +122,13 @@ if (complete.body.status !== 'completed') fail(`turn completed as ${complete.bod
 if (messages.length !== 1) fail(`want 1 reply, got ${messages.length}`)
 const reply = messages[0].body.text
 if (typeof reply !== 'string' || !reply.trim()) fail('reply text is empty')
+// Turn 1 must hold the guess itself: Scoop can't text first, so a promise to come back is a dead end.
+if (/\b(i'?ll|i will|let me) (read|check|look|dig|get back|come back)|come back (to you|with)|get back to you/i.test(reply)) fail(`reply promises a later message: ${reply}`)
 if (calls.some(c => c.auth !== `Bearer ${TURN_TOKEN}`)) fail('a turn API call did not carry the turn token')
 
 console.log(`PASS: "${TEXT}" -> ${JSON.stringify(reply)}`)
 console.log(`model: ${complete.body.usage?.model}, tokens in/out: ${complete.body.usage?.tokensIn}/${complete.body.usage?.tokensOut}`)
 console.log(`turn API calls: ${calls.map(c => c.path.split('/').pop()).join(', ')}`)
-worker.kill()
+stopWorker()
 mock.close()
 process.exit(0)
