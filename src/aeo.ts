@@ -20,12 +20,12 @@ const REQUESTS: Record<Engine, (q: string) => { provider: string; endpoint: stri
   google_ai_overview: q => ({ provider: 'litescrape', endpoint: '/google/ai-overview', input: { queryParams: { q, gl: 'us', hl: 'en' } } }),
 }
 
-async function ask(env: Env, engine: Engine, question: string): Promise<{ answer: Answer | null; costUsd: number }> {
+async function ask(env: Env, engine: Engine, question: string, timeoutMs = 80_000): Promise<{ answer: Answer | null; costUsd: number }> {
   const res = await fetch('https://api.monid.ai/v1/run', {
     method: 'POST',
     headers: { authorization: `Bearer ${env.MONID_API_KEY}`, 'content-type': 'application/json' },
     body: JSON.stringify(REQUESTS[engine](question)),
-    signal: AbortSignal.timeout(80_000),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   if (!res.ok) return { answer: null, costUsd: 0 }
   const body: any = await res.json()
@@ -66,14 +66,14 @@ export function namedInOrder(text: string, names: string[]): string[] {
     .map(x => x.n)
 }
 
-export async function runAeo(env: Env, brand: Brand, questions: string[]): Promise<{ answers: number; costUsd: number; calls: number }> {
+export async function runAeo(env: Env, brand: Brand, questions: string[], timeoutMs = 80_000): Promise<{ answers: number; costUsd: number; calls: number }> {
   const names = [brand.name, ...brand.competitors]
   const engines = Object.keys(REQUESTS) as Engine[]
   const jobs = questions.slice(0, 2).flatMap(q => engines.map(e => [e, q] as const))
   let costUsd = 0
   const results = await Promise.all(
     jobs.map(([e, q]) =>
-      ask(env, e, q)
+      ask(env, e, q, timeoutMs)
         .then(r => ((costUsd += r.costUsd), r.answer))
         .catch(() => null),
     ),

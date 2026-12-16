@@ -9,7 +9,18 @@ import { runScan } from './scan'
 // The tools Scoop's chat model can call. Findings a scan produces are not written by the chat model:
 // they are queued on `brief` and sent as their own bubbles after the reply, with their links.
 
-export type TurnState = { brief: { id: number; body: string }[]; onScanStart?: () => Promise<void> }
+export type TurnState = {
+  /** Findings sent during this turn, as they were ready. */
+  sent: number
+  /** Sends a bubble now. Returns false when the turn has no room left (Keiki allows 3 per turn). */
+  say: (text: string, findingId?: number) => Promise<boolean>
+  onScanStart?: () => Promise<void>
+}
+
+const ON_IT = [
+  'on it. reading the last month of reddit, news, X and what AI answer engines say about you. first one lands in under half a minute',
+  'on it, scanning now. findings come in one at a time',
+]
 
 export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
   const brand = () => getBrand(env.DB, workspaceId)
@@ -17,13 +28,18 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
 
   const scan = async (b: Brand) => {
     await state.onScanStart?.()
-    const result = await runScan(env, b)
-    state.brief.push(...result.findings)
+    await state.say(ON_IT[b.last_scan_at ? 1 : 0]!)
+    const result = await runScan(env, b, {
+      onFinding: async f => {
+        if (await state.say(f.body, f.id)) state.sent++
+      },
+    })
+    const held = result.findings.length - state.sent
     return {
-      new_mentions: result.newMentions,
-      findings_to_send: result.findings.length,
-      note: result.findings.length
-        ? 'The findings go out as separate bubbles right after your reply. Write ONE short lead-in line with no facts in it, like "ok, first look. here is what matters:". Do not repeat, summarize or add to them.'
+      findings_already_sent_to_them: state.sent,
+      held_for_next_message: held,
+      note: state.sent
+        ? 'The findings are already on their phone as separate bubbles. Do not repeat, count or summarize them. Reply with an empty message, or at most one short question if nothing has been asked yet.'
         : 'Nothing worth their time right now. Say so in one line and that you will text when something moves.',
     }
   }

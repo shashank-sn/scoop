@@ -98,14 +98,14 @@ export function enabledSources(env: Env): Source[] {
 
 export type SearchResult = { mentions: RawMention[]; costUsd: number; calls: number; errors: string[] }
 
-export async function search(env: Env, source: Source, q: string, fresh: Fresh): Promise<SearchResult> {
+export async function search(env: Env, source: Source, q: string, fresh: Fresh, timeoutMs = 55_000): Promise<SearchResult> {
   if (!env.MONID_API_KEY) throw new Error('config_missing:MONID_API_KEY')
   const adapter = ADAPTERS[source]
   const res = await fetch('https://api.monid.ai/v1/run', {
     method: 'POST',
     headers: { authorization: `Bearer ${env.MONID_API_KEY}`, 'content-type': 'application/json' },
     body: JSON.stringify(adapter.request(q, fresh)),
-    signal: AbortSignal.timeout(55_000),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   if (res.status !== 200) return { mentions: [], costUsd: 0, calls: 1, errors: [`${source}:http_${res.status}`] }
   const body: any = await res.json()

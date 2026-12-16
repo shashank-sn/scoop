@@ -16,7 +16,8 @@ export async function perception(db: D1Database, brand: Brand, days: number) {
     }
     return Object.fromEntries(Object.entries(out).sort((a, b) => b[1] - a[1]).slice(0, 6))
   }
-  const voice = tally(all, m => (m.about === 'brand' ? brand.name : m.about.replace('competitor:', '').replace('category', 'category talk')))
+  // Share of voice is you against your named rivals only; general category talk is not a competitor.
+  const voice = tally(all.filter(m => m.about !== 'category'), m => (m.about === 'brand' ? brand.name : m.about.replace('competitor:', '')))
   return {
     brand: brand.name,
     days,
@@ -25,7 +26,7 @@ export async function perception(db: D1Database, brand: Brand, days: number) {
     themes: tally(ours, m => m.theme),
     negative_themes: tally(ours.filter(m => m.sentiment === 'negative'), m => m.theme),
     who_is_talking: tally(ours, m => m.voice),
-    share_of_voice: voice,
+    share_of_voice_mentions_vs_rivals: voice,
     examples: ours.slice(0, 4).map(m => ({ title: m.title, url: m.url, sentiment: m.sentiment, source: hostOf(m.url) })),
   }
 }

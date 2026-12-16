@@ -44,7 +44,7 @@ const mock = createServer((req, res) => {
     if (!t) { res.statusCode = 404; return res.end('{}') }
     if (op === 'messages') {
       const messageId = `msg_out_${++msgSeq}`
-      t.bubbles.push({ ...json, messageId })
+      t.bubbles.push({ ...json, messageId, at: Date.now() })
       return res.end(JSON.stringify({ ok: true, messageId }))
     }
     if (op === 'actions') t.actions.push(json)
@@ -108,7 +108,9 @@ async function text(words, opts = {}) {
   if (complete.status !== 'completed') fail(`turn ${n} failed: ${complete.error}`)
   const t = turns.get(turnId)
   console.log(`\nyou: ${words}${opts.replyTo ? `   (threaded reply to ${opts.replyTo})` : ''}`)
-  for (const b of t.bubbles) console.log(`scoop${b.replyToMessageId ? ' (in thread)' : ''}: ${b.text.replace(/\n/g, '\n       ')}`)
+  for (const b of t.bubbles) console.log(`scoop${b.replyToMessageId ? ' (in thread)' : ''} +${b.at ? ((b.at - started) / 1000).toFixed(1) : '?'}s: ${b.text.replace(/\n/g, '\n       ')}`)
+  if (t.bubbles.some(b => /\n\s*\n/.test(b.text))) fail(`turn ${n} sent a bubble with a blank line inside (should be separate bubbles)`)
+  for (const b of t.bubbles) b.secs = b.at ? (b.at - started) / 1000 : null
   console.log(`   [${((Date.now() - started) / 1000).toFixed(1)}s, ${t.bubbles.length} bubbles]`)
   if (t.bubbles.length > 3) fail('more than 3 bubbles in one turn')
   history.push({ role: 'user', content: words })
@@ -131,6 +133,10 @@ const brief = await text(CONFIRM)
 const findings = brief.filter(b => /\nwhy: /.test(b.text))
 if (!findings.length) console.log('NOTE: first scan produced no findings (quiet month or tagging miss)')
 if (findings.some(f => !/https?:\/\//.test(f.text))) fail('a finding has no source link')
+if (brief[0]?.secs > 10) fail(`first bubble after the correction took ${brief[0].secs}s`)
+if (findings[0] && findings[0].secs > 30) fail(`first finding took ${findings[0].secs}s (want under 30s)`)
+const counted = brief.map(b => b.text.match(/\b(two|three|four|five|2|3|4|5) (things|findings|signals)\b/i)).find(Boolean)
+if (counted) fail(`lead-in states a count ("${counted[0]}")`)
 
 if (findings[0]) {
   const proof = await text('wait show me proof', { replyTo: findings[0].messageId })
