@@ -1,6 +1,6 @@
 import { completeWithRetry, createTurnClient, keikiMessagesPrompt, type KeikiTurn } from '@onkeiki/channels'
 import { generateText, type ModelMessage, type StepResult } from 'ai'
-import { ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace } from './db'
+import { contactCardSent, ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace } from './db'
 import { polish } from './polish'
 import { unquoteInvented } from './guards'
 import type { Env } from './env'
@@ -12,6 +12,8 @@ import { Outbox, toBubbles } from './send'
 import { onboardingGaps, scoopTools, type TurnState } from './tools'
 import { REPORT_NOTE } from './cron'
 import { buildReport, sendReport } from './report'
+import { cancelCheckin, CHECKIN_CONTEXT, CHECKIN_NOTE, checkinOpen, nudgeText, scheduleCheckin } from './checkin'
+import { finalTapback, THINKING } from './tapback'
 
 // One Keiki turn. Order of bubbles: the model's reply, then any findings (from a scan in this turn,
 // or queued by a background scan), each as its own bubble so a tapback or threaded reply lands on one finding.
@@ -32,12 +34,12 @@ const POLISH_MAX_MS = 4_000
 /** Keiki history sent to the model. Older turns only make every step slower. */
 const HISTORY_TURNS = 16
 /** Tools whose result the model doesn't need to read: once a step has text and only these, the reply is done. */
-const FIRE_AND_FORGET = new Set(['save_profile', 'remember', 'set_alerts', 'correct_mention', 'save_brand'])
+const FIRE_AND_FORGET = new Set(['save_profile', 'remember', 'set_alerts', 'correct_mention', 'save_brand', 'tapback'])
 const SLOW_LINE = 'my brain buffered on that one, my bad. send it again?'
 /** A turn that started a scan waits for its first finding until this long after the turn began. */
 const TURN_WAIT_MS = 25_000
 
-export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Promise<void> {
+export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, origin?: string): Promise<void> {
   const client = createTurnClient({ turnUrl: turn.keiki.turnUrl, turnToken })
   const out = new Outbox(turn.keiki.turnUrl, turnToken, turn.turnId)
   const db = env.DB
@@ -57,15 +59,19 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
       // A held-back notice turn (Keiki Tests, steered turns) shows nobody anything: keep the findings
       // pending so they go out with the next reply instead of vanishing.
       if (turn.heldBack) {
-        await logNotice(db, workspaceId, 'send', JSON.stringify({ turn: turn.turnId, notice: true, heldBack: true, sent: 0, why: 'held_back_notice_turn' }))
+        await logNotice(db, workspaceId, 'send', JSON.stringify({ turn: turn.turnId, tb: out.reactions.map(r => `${r.emoji}:${r.ok ? 'ok' : `${r.status}${r.error ? `/${r.error}` : ''}`}`), notice: true, heldBack: true, sent: 0, why: 'held_back_notice_turn' }))
         await completeWithRetry(client, { status: 'completed' })
         return
       }
       const note = turn.messages.map(m => m.text).join(' ')
       const brand = await getBrand(db, workspaceId)
-      if (note.includes(REPORT_NOTE) && brand) {
+      if (note.includes(CHECKIN_NOTE)) {
+        // The check-in goes out only if they still haven't answered (a reply clears it) and onboarding isn't done.
+        if ((await checkinOpen(db, workspaceId)) && !brand?.confirmed) await out.send({ text: nudgeText(brand) })
+        else console.log('checkin_skipped_in_turn', workspaceId)
+      } else if (note.includes(REPORT_NOTE) && brand) {
         const ws = await getWorkspace(db, workspaceId)
-        await sendReport(env, out, mcp, await buildReport(env, brand, ws?.alerts === 'daily' ? 2 : 7))
+        await sendReport(env, out, await buildReport(env, brand, ws?.alerts === 'daily' ? 2 : 7), workspaceId, brand.id, origin)
       } else {
         await deliverPending(db, workspaceId, out)
       }
@@ -78,7 +84,14 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     const deadline = Date.parse(turn.deadline)
     const budgetEnd = Math.min(turnStart + TURN_BUDGET_MS, Number.isFinite(deadline) ? deadline - 5_000 : Infinity)
     const left = () => budgetEnd - Date.now()
+    // 👀 on their message right away, like a person who saw it and is thinking. Held-back turns can't react.
+    const lastIn = userMessages.at(-1)?.messageId
+    const looking = lastIn && !turn.heldBack && !turn.silent ? out.react(lastIn, THINKING) : null
     await client.typing()
+    // They wrote back, so a pending check-in is off. If the check-in was the last thing Scoop said, a yes to it
+    // means start with what Scoop knows.
+    const afterCheckin = await checkinOpen(db, workspaceId)
+    await cancelCheckin(db, workspaceId)
     const userText = userMessages.map(m => m.text).join('\n')
     const brand = await getBrand(db, workspaceId)
     const context: string[] = []
@@ -87,6 +100,7 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     const profile = ws?.profile ?? {}
     const known = Object.entries(profile).filter(([, v]) => v)
     if (known.length) context.push(`What they told you about themselves: ${known.map(([k, v]) => `${k}: ${v}`).join('; ')}`)
+    if (afterCheckin && brand && !brand.confirmed) context.push(CHECKIN_CONTEXT)
     if (!brand?.confirmed) {
       const gaps = onboardingGaps({ brand, profile })
       context.push(
@@ -123,8 +137,6 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
     const history: ModelMessage[] = turn.history.slice(-HISTORY_TURNS).map(entry =>
       entry.role === 'assistant' ? { role: 'assistant', content: entry.content } : { role: 'user', content: entry.content },
     )
-    // Like a person would: a tapback on their message says "on it" while the scan runs.
-    const lastIn = userMessages.at(-1)?.messageId
     const state: TurnState = {
       sent: 0,
       say: async (text, findingId) => {
@@ -135,19 +147,16 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
         return true
       },
       onScanStart: async () => {
-        if (lastIn) await out.react(lastIn, 'like')
         await client.typing()
       },
       report: async days => {
         const b = await getBrand(db, workspaceId)
         if (!b) return 'No brand yet.'
-        const how = await sendReport(env, out, mcp, await buildReport(env, b, days))
-        if (how !== 'none') state.reported = true
-        return how === 'cards'
-          ? 'The card stack and a receipts bubble with links are on their phone. Reply with nothing, or one short line that does not repeat any number.'
-          : how === 'text'
-            ? 'The report went out as text bubbles with a receipts bubble. Reply with nothing.'
-            : 'No room left in this turn. Ask them to text "report" again.'
+        const link = await sendReport(env, out, await buildReport(env, b, days), workspaceId, b.id, origin)
+        if (link) state.reported = true
+        return link
+          ? 'The headline numbers and the link to the report page are on their phone. Write nothing more.'
+          : 'No room left in this turn. Ask them to text "report" again.'
       },
     }
     // Native iMessage polls, when Keiki offers them on this turn; render_cards is used by the report.
@@ -252,8 +261,21 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env): Pro
         }
       } else if (out.room() > 0) await deliverPending(db, workspaceId, out)
       for (const d of native.deferred) await d.run().catch(error => console.warn('native_failed', d.name, error instanceof Error ? error.message : error))
+      if (!turn.heldBack) await sendContactCard(db, workspaceId, out, mcp)
+      // The reply is out: 👀 becomes 👍, or haha / 🔥 / ❤️ when their message had that mood.
+      if (looking && lastIn) {
+        await looking
+        await out.react(lastIn, finalTapback(state.mood, userText))
+      }
+      // Scoop asked an onboarding question: if they go quiet, check in once, a few minutes from now.
+      const asked = out.bubbles.at(-1)?.text.trim().endsWith('?')
+      if (asked && !turn.heldBack) {
+        const now = await getBrand(db, workspaceId)
+        if (!now?.confirmed) await scheduleCheckin(env, workspaceId).catch(e => console.warn('checkin_schedule_failed', e instanceof Error ? e.message : e))
+      }
     }
 
+    await logCaps(db, workspaceId, turn, mcp)
     await logSends(db, workspaceId, turn, out)
     await completeWithRetry(client, usage ? { status: 'completed', usage } : { status: 'completed' })
   } catch (error) {
@@ -314,14 +336,49 @@ function similar(a: string, b: string) {
 }
 
 /** One debug row per turn: how many bubbles, and whether Keiki held them or delivered them. */
+/** Channel tools Keiki offered this turn that matter for rich UI, so line support can be read from D1. */
+const RICH = /widget|card|question|contact|location|pay|presentation/i
+async function logCaps(db: D1Database, workspaceId: string, turn: KeikiTurn, mcp: KeikiMcp) {
+  await mcp.tools()
+  const names = mcp.names
+  await logNotice(
+    db,
+    workspaceId,
+    'caps',
+    JSON.stringify({ turn: turn.turnId, heldBack: turn.heldBack, listed: names?.length ?? null, rich: names?.filter(n => RICH.test(n)) ?? null }),
+  ).catch(() => undefined)
+}
+
+/**
+ * Scoop's contact card (Keiki's Contact cards ability), once per conversation, after the reply so it never
+ * lands first. Only where Keiki lists set_contact_card and a send is left in the turn. Best effort.
+ */
+async function sendContactCard(db: D1Database, workspaceId: string, out: Outbox, mcp: KeikiMcp) {
+  if (out.room() <= 0 || !(await mcp.has('set_contact_card')) || (await contactCardSent(db, workspaceId))) return
+  try {
+    const raw = await mcp.call('set_contact_card', {
+      first_name: 'Scoop',
+      last_name: 'Intel',
+      organization: 'Scoop',
+      title: 'Market intelligence',
+      photo: 'agent_avatar',
+    })
+    const r = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? '{}')
+    if (r.success) out.sentElsewhere('[contact card]')
+    await logNotice(db, workspaceId, 'contact', `${r.success ? 'ok' : 'fail'} ${raw}`)
+  } catch (error) {
+    await logNotice(db, workspaceId, 'contact', `error ${error instanceof Error ? error.message : error}`).catch(() => undefined)
+  }
+}
+
 async function logSends(db: D1Database, workspaceId: string, turn: KeikiTurn, out: Outbox) {
-  if (!out.results.length) return
+  if (!out.results.length && !out.reactions.length) return
   const held = out.results.filter(r => r.held).length
   const errors = out.results.filter(r => r.error).map(r => r.error)
   await logNotice(
     db,
     workspaceId,
     'send',
-    JSON.stringify({ turn: turn.turnId, notice: !turn.messages.some(m => !m.silent), heldBack: turn.heldBack, sent: out.results.length, held, ids: out.results.filter(r => r.id).length, errors }),
+    JSON.stringify({ turn: turn.turnId, tb: out.reactions.map(r => `${r.emoji}:${r.ok ? 'ok' : `${r.status}${r.error ? `/${r.error}` : ''}`}`), notice: !turn.messages.some(m => !m.silent), heldBack: turn.heldBack, sent: out.results.length, held, ids: out.results.filter(r => r.id).length, errors }),
   ).catch(() => undefined)
 }

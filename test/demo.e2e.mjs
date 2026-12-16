@@ -28,6 +28,8 @@ const RIVAL = T('RIVAL', 'sendgrid')
 const PORT = 8798
 const SECRET = `whsec_test_${randomBytes(16).toString('hex')}`
 const CONVO = '+15555550199'
+/** The real check-in waits 210 s; the test shortens it. */
+const CHECKIN_SECS = 6
 
 // Mock Keiki turn API. Each turn has its own URL; bubbles get message ids like a real line.
 const turns = new Map()
@@ -42,6 +44,7 @@ const claimSend = t => {
   return true
 }
 const proactive = []
+const tapbacks = []
 const mock = createServer((req, res) => {
   let body = ''
   req.on('data', c => { body += c })
@@ -91,7 +94,7 @@ const apiBase = `http://127.0.0.1:${mock.address().port}/api/v1`
 
 const dir = mkdtempSync(join(tmpdir(), 'scoop-demo-'))
 const envFile = join(dir, '.dev.vars')
-const optional = [`KEIKI_API_KEY=test_key`, `KEIKI_API_BASE=http://127.0.0.1:${mock.address().port}`]
+const optional = [`KEIKI_API_KEY=test_key`, `KEIKI_API_BASE=http://127.0.0.1:${mock.address().port}`, `SCOOP_CHECKIN_SECONDS=${CHECKIN_SECS}`]
 const routing = ['SCOOP_MODEL_WRITE', 'SCOOP_MODEL_TAG', 'SCOOP_MODEL_DECIDE', 'SCOOP_SOURCES'].filter(k => process.env[k]).map(k => `${k}=${process.env[k]}`)
 optional.push(...routing)
 writeFileSync(envFile, [`OPENCODE_API_KEY=${OPENCODE_API_KEY}`, `MONID_API_KEY=${MONID_API_KEY}`, `SCOOP_MODEL=${SCOOP_MODEL}`, `KEIKI_SIGNING_SECRET=${SECRET}`, ...optional].join('\n'))
@@ -150,7 +153,7 @@ function dispatch(messages, silent) {
     for (const b of t.bubbles) b.secs = b.at ? (b.at - started) / 1000 : null
     if (t.bubbles.some(b => /\n\s*\n/.test(b.text))) fail(`${turnId} sent a bubble with a blank line inside (should be separate bubbles)`)
     if (t.bubbles.length > 3) fail(`${turnId}: more than 3 bubbles in one turn`)
-    return { bubbles: t.bubbles, secs: (Date.now() - started) / 1000 }
+    return { bubbles: t.bubbles, actions: t.actions, secs: (Date.now() - started) / 1000 }
   })
   lock = run.catch(() => {})
   return run
@@ -162,9 +165,12 @@ async function text(words, opts = {}) {
   sendsSinceReply = 0
   const inId = `msg_in_${n + 1}`
   const msg = { text: words, content: words, messageId: inId, ...(opts.replyTo ? { replyTo: { messageId: opts.replyTo } } : {}) }
-  const { bubbles, secs } = await dispatch([msg], false)
+  const { bubbles, actions, secs } = await dispatch([msg], false)
+  const taps = actions.filter(a => a.action === 'react' && a.messageId === inId).map(a => a.emoji)
+  tapbacks.push({ words, taps })
   console.log(`\n[${clock()}] you: ${words}${opts.replyTo ? `   (threaded reply to ${opts.replyTo})` : ''}`)
   for (const b of bubbles) show(b)
+  if (taps.length) console.log(`   [tapbacks on your text: ${taps.join(' then ')}]`)
   console.log(`   [turn ${secs.toFixed(1)}s, ${bubbles.length} bubbles]`)
   if (secs > 30) fail(`a turn took ${secs.toFixed(1)}s; turns must close in well under 30s`)
   const userSaid = [...history.filter(h => h.role === 'user').map(h => h.content), words].join('\n')
@@ -203,6 +209,19 @@ if (!guess.length) fail('no guess')
 if (guess.some(b => promise.test(b.text))) fail('guess promises a later message')
 if (!guess.some(b => !b.text.startsWith('[') && b.text.length > 80)) fail('no guess of what they sell after the site')
 if (guess[0]?.text.startsWith('[poll]')) fail('the poll arrived before the guess')
+
+// They go quiet on the next question: Scoop checks in once, offering to start with what it knows.
+let checkedIn = false
+if (guess.at(-1)?.text.trim().endsWith('?')) {
+  checkedIn = await waitFor(() => proactive.some(b => /say yes/i.test(b.text)), (CHECKIN_SECS + 30) * 1000)
+  if (!checkedIn) {
+    if (/checkin_held/.test(log)) console.log(`NOTE: check-in held (${log.match(/checkin_held \S+ (\S+)/)?.[1]}), so it was not tested this run`)
+    else fail('no check-in after Scoop asked a question and the user went quiet')
+  } else {
+    await new Promise(r => setTimeout(r, (CHECKIN_SECS + 4) * 1000))
+    if (proactive.filter(b => /say yes/i.test(b.text)).length !== 1) fail('more than one check-in')
+  }
+} else console.log('NOTE: the guess did not end with a question, so no check-in was due')
 const allText = () => history.filter(h => h.role === 'assistant').map(h => h.content).join('\n')
 
 // Get-to-know-you answers, then the go-ahead that starts the first scan. The scan runs on the queue:
@@ -210,7 +229,7 @@ const allText = () => history.filter(h => h.role === 'assistant').map(h => h.con
 const isFinding = b => /\nwhy: /.test(b.text)
 let goAt = 0
 let onIt = []
-for (const answer of [EDGE, LOSES, WORRY, CONFIRM, 'yes, go']) {
+for (const answer of [...(checkedIn ? ['yeah go for it'] : []), EDGE, LOSES, WORRY, CONFIRM, 'yes, go']) {
   const at = Date.now()
   const got = await text(answer)
   if (got.some(b => /scanning|reading a month/i.test(b.text))) { goAt = at; onIt = got; break }
@@ -244,16 +263,33 @@ if (findings[0]) {
 
 await text('how are people seeing us lately?')
 const report = await text('send me the weekly report')
-const cards = report.find(b => b.cards)
-if (!cards) fail('no card stack for the report')
-if (cards.cards.length < 4) fail(`card stack has ${cards.cards.length} slides (iMessage needs 4+ for a swipeable stack)`)
-if (!report.some(b => /receipts/i.test(b.text) && /https?:\/\//.test(b.text))) fail('no receipts bubble with links after the cards')
+const linkBubble = report.find(b => /\/r\/[\w-]{22}\s*$/.test(b.text))
+if (!linkBubble) fail('the report did not arrive as a text with a link')
+if (report.length > 2) fail(`the report took ${report.length} bubbles (want the link bubble, at most one line more)`)
+const reportUrl = linkBubble.text.trim().split('\n').at(-1)
+if (!/\d/.test(linkBubble.text.split('\n')[1] ?? '')) fail('the report text has no headline numbers')
+const page = await fetch(reportUrl)
+const html = await page.text()
+if (page.status !== 200) fail(`report page answered ${page.status}`)
+for (const tag of ['og:title', 'og:description', 'og:image', 'class="chart"', 'why it matters to your buyer']) if (!html.includes(tag) && !(tag === 'class="chart"' && /No mentions about you/.test(html))) fail(`report page is missing ${tag}`)
+if (/<script/i.test(html)) fail('report page has a script')
+const og = await fetch(`${base}/og.png`)
+if (og.status !== 200 || og.headers.get('content-type') !== 'image/png') fail('og.png is not served')
+if ((await fetch(`${base}/r/not-a-real-report-id-000000`)).status !== 404) fail('an unknown report id does not 404')
+console.log(`   [report page ${reportUrl}: ${html.length} bytes, og tags present]`)
 const aeo = await text('do we show up when people ask chatgpt?')
 if (!aeo.some(b => /chatgpt/i.test(b.text))) fail('the AI visibility answer does not say what ChatGPT said (or that it was not checked)')
 if (/\b(we're|we are|our) (building|product|customers)\b/i.test(allText())) fail("Scoop spoke as the user's company")
 await text(`anyone switching away from ${RIVAL}?`)
+await text("hahaha ok that's actually useful")
 await text('ok this is a lot, text me less')
 
+// Tapbacks: 👀 on every text while Scoop thinks, then 👍 or the mood.
+const missing = tapbacks.filter(t => t.taps[0] !== '👀' || t.taps.length < 2)
+if (missing.length) fail(`tapbacks missing on: ${missing.map(t => `${t.words} (${t.taps.join(',') || 'none'})`).join('; ')}`)
+const laugh = tapbacks.find(t => t.words.startsWith('hahaha'))
+if (laugh?.taps.at(-1) !== 'laugh') fail(`a joke got ${laugh?.taps.at(-1)} instead of haha`)
+if (!tapbacks.some(t => t.taps.at(-1) === 'like')) fail('no thumbs up after a plain text')
 if (/\bpoll\b/i.test(allText())) fail('a reply mentions a poll (polls are off on the shared line)')
 await text('start over')
 const fresh = await text('hey')

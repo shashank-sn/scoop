@@ -1,20 +1,45 @@
-import type { Brand, FindingRow } from './db'
+import { mentionsSince, type Brand } from './db'
 import type { Env } from './env'
-import type { KeikiMcp } from './mcp'
 import { perception } from './perceive'
 import type { Outbox } from './send'
 import { ENGINE_LABEL } from './aeo'
+import { hostOf } from './write'
 
-// The card report: a swipeable stack of 4-6 cards on iMessage (Keiki's official Cards capability,
-// render_cards), built by code from stored mentions, findings and AI answers, so every number is real.
-// Cards are images and can't hold tappable links, so a "receipts" bubble with the sources follows them.
-// Without Cards on the line (or if rendering fails) the same report goes out as three tidy bubbles.
+// The report as a link. iMessage on the shared line has no cards or app UI, so the report is a short text
+// (two lines of the headline numbers) plus a link to a one-page read with charts, served by this Worker at
+// /r/<id> (src/page.ts). The page is a frozen snapshot, built by code from stored mentions, findings and AI
+// answers, so every number is real and every claim carries its source link.
 
-type Slide = { title: string; body: string; slideNumber: number; totalSlides: number }
-export type Report = { slides: Slide[]; caption: string; fallback: string[]; receipts: string[]; findingIds: number[] }
-
-type Perception = Awaited<ReturnType<typeof perception>>
 type AiRow = { engine: string; question: string; named: string; url: string | null }
+type Count = { name: string; n: number }
+
+export type ReportData = {
+  v: 1
+  brand: string
+  url: string | null
+  days: number
+  /** ISO time the snapshot was taken. */
+  at: string
+  total: number
+  sentiment: { positive: number; neutral: number; negative: number }
+  /** Mentions about them per UTC day, oldest first, every day of the window. */
+  daily: { day: string; positive: number; neutral: number; negative: number }[]
+  /** Share of voice: them and their named rivals, most mentioned first. */
+  voice: (Count & { you: boolean })[]
+  themes: Count[]
+  voices: Count[]
+  ai: null | {
+    answers: number
+    named: number
+    first: number
+    engines: string[]
+    /** How many answers named each brand, them included. */
+    names: (Count & { you: boolean })[]
+    rows: { engine: string; question: string; named: string[]; url: string | null }[]
+  }
+  findings: { what: string; why: string; todo: string; link: string | null }[]
+  sources: { title: string; url: string; host: string; sentiment: string | null }[]
+}
 
 /** Splits a finding body ("🚨 what\nwhy: …\ndo: …\nlink") into its parts. */
 function parseFinding(body: string) {
@@ -26,126 +51,141 @@ function parseFinding(body: string) {
   return { what, why, todo, link }
 }
 
-const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '0%')
+const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0)
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-/** Pure: turns stored numbers into slides, fallback bubbles and receipts. */
-function composeReport(brand: Brand, p: Perception, findings: Pick<FindingRow, 'id' | 'body'>[], ai: AiRow[], days: number): Report {
-  const cards: { title: string; body: string }[] = []
-  const total = p.mentions_about_you
-  const pos = p.sentiment.positive ?? 0
-  const neg = p.sentiment.negative ?? 0
-  const voice = Object.entries(p.share_of_voice_mentions_vs_rivals)
-  const rivals = voice.filter(([name]) => name !== brand.name).slice(0, 2)
-  const sov = voice.length > 1 ? ` share of voice: you ${p.share_of_voice_mentions_vs_rivals[brand.name] ?? 0}, ${rivals.map(([n, c]) => `${n} ${c}`).join(', ')}.` : ''
-  cards.push({
-    title: `${brand.name}, last ${days} days`,
-    body: total
-      ? `${total} mentions about you. ${pct(pos, total)} positive, ${pct(neg, total)} negative.${sov}`
-      : `quiet stretch: no mentions about you yet.${sov}`,
-  })
-
-  const parsed = findings.slice(0, 3).map(f => ({ id: f.id, ...parseFinding(f.body) }))
-  for (const f of parsed) cards.push({ title: f.what, body: [f.why && `why it matters: ${f.why}`, f.todo && `move: ${f.todo}`].filter(Boolean).join('\n') })
-
-  if (ai.length) {
-    const named = ai.filter(a => (JSON.parse(a.named) as string[]).some(n => n.toLowerCase() === brand.name.toLowerCase()))
-    const first = ai.filter(a => (JSON.parse(a.named) as string[])[0]?.toLowerCase() === brand.name.toLowerCase())
-    const rivalCounts: Record<string, number> = {}
-    for (const a of ai) for (const n of JSON.parse(a.named) as string[]) if (n.toLowerCase() !== brand.name.toLowerCase()) rivalCounts[n] = (rivalCounts[n] ?? 0) + 1
-    const topRival = Object.entries(rivalCounts).sort((a, b) => b[1] - a[1])[0]
-    const engines = [...new Set(ai.map(a => ENGINE_LABEL[a.engine as keyof typeof ENGINE_LABEL] ?? a.engine))].join(', ')
-    cards.push({
-      title: 'what the AI answer engines say',
-      body: `named in ${named.length} of ${ai.length} answers, first in ${first.length}.${topRival ? ` most named rival: ${topRival[0]} (${topRival[1]} of ${ai.length}).` : ''} checked: ${engines}.`,
-    })
-  }
-
-  const themes = Object.entries(p.themes).filter(([t]) => t !== 'unknown').slice(0, 3)
-  const voices = Object.entries(p.who_is_talking).filter(([v]) => v !== 'unknown').slice(0, 2)
-  if (themes.length) {
-    cards.push({
-      title: 'what people talk about',
-      body: `${themes.map(([t, n]) => `${t} (${n})`).join(', ')}.${voices.length ? ` mostly ${voices.map(([v, n]) => `${v} (${n})`).join(', ')}.` : ''}`,
-    })
-  }
-
-  const moves = parsed.map(f => f.todo).filter(Boolean).slice(0, 2)
-  cards.push({
-    title: 'the play this week',
-    body: moves.length ? moves.map((m, i) => `${i + 1}. ${m}`).join('\n') : 'nothing needs a move. keep shipping, i keep watching.',
-  })
-
-  const slides = cards.slice(0, 6).map((c, i, all) => ({ ...c, slideNumber: i + 1, totalSlides: all.length }))
-  const receipts = [...parsed.map(f => f.link), ...p.examples.map(e => e.url), ...ai.map(a => a.url)]
-    .filter((u, i, all): u is string => !!u && all.indexOf(u) === i)
-    .slice(0, 4)
-
-  // Text version: three bubbles, single line breaks inside each.
-  const head = `${slides[0]!.title}\n${slides[0]!.body}`
-  const middle = slides
-    .slice(1, -1)
-    .map(s => `${s.title}\n${s.body}`)
-    .join('\n')
-  const fallback = [head, middle, `${slides.at(-1)!.title}\n${slides.at(-1)!.body}`].filter(Boolean)
-  return { slides, caption: `${brand.name}: the read`, fallback, receipts, findingIds: parsed.map(f => f.id) }
+export type ReportInput = {
+  brand: Pick<Brand, 'name' | 'url'>
+  days: number
+  now: Date
+  mentions: { about: string; sentiment?: string | null; at: string }[]
+  perception: Awaited<ReturnType<typeof perception>>
+  findings: { body: string }[]
+  ai: AiRow[]
 }
 
-export async function buildReport(env: Env, brand: Brand, days: number): Promise<Report> {
-  const p = await perception(env.DB, brand, days)
-  const findings = (
-    await env.DB.prepare(
-      `SELECT id, body FROM finding WHERE brand_id = ? AND created_at >= datetime('now', ?) ORDER BY delivered_at IS NOT NULL, id DESC LIMIT 3`,
-    )
+/** Pure: stored rows in, the report snapshot out. */
+export function composeReport(i: ReportInput): ReportData {
+  const { brand, days, now, perception: p } = i
+  const ours = i.mentions.filter(m => m.about === 'brand')
+  const s = p.sentiment
+  const sentiment = { positive: s.positive ?? 0, negative: s.negative ?? 0, neutral: p.mentions_about_you - (s.positive ?? 0) - (s.negative ?? 0) }
+
+  const daily: ReportData['daily'] = []
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  for (let d = days - 1; d >= 0; d--) daily.push({ day: new Date(today - d * 86_400_000).toISOString().slice(0, 10), positive: 0, neutral: 0, negative: 0 })
+  for (const m of ours) {
+    const slot = daily.find(d => d.day === m.at.slice(0, 10))
+    if (!slot) continue
+    if (m.sentiment === 'positive') slot.positive++
+    else if (m.sentiment === 'negative') slot.negative++
+    else slot.neutral++
+  }
+
+  const voice = Object.entries(p.share_of_voice_mentions_vs_rivals).map(([name, n]) => ({ name, n, you: same(name, brand.name) }))
+  if (!voice.some(v => v.you)) voice.push({ name: brand.name, n: 0, you: true })
+  voice.sort((a, b) => b.n - a.n)
+
+  let ai: ReportData['ai'] = null
+  if (i.ai.length) {
+    const rows = i.ai.map(a => ({ engine: ENGINE_LABEL[a.engine as keyof typeof ENGINE_LABEL] ?? a.engine, question: a.question, named: JSON.parse(a.named) as string[], url: a.url }))
+    const counts = new Map<string, number>()
+    for (const r of rows) for (const n of new Set(r.named)) counts.set(n, (counts.get(n) ?? 0) + 1)
+    const names = [...counts].map(([name, n]) => ({ name, n, you: same(name, brand.name) }))
+    if (!names.some(n => n.you)) names.push({ name: brand.name, n: 0, you: true })
+    names.sort((a, b) => b.n - a.n)
+    ai = {
+      answers: rows.length,
+      named: rows.filter(r => r.named.some(n => same(n, brand.name))).length,
+      first: rows.filter(r => r.named[0] && same(r.named[0], brand.name)).length,
+      engines: [...new Set(rows.map(r => r.engine))],
+      names: names.slice(0, 6),
+      rows,
+    }
+  }
+
+  const findings = i.findings.slice(0, 3).map(f => parseFinding(f.body))
+  const sources = [
+    ...findings.filter(f => f.link).map(f => ({ title: f.what, url: f.link!, host: hostOf(f.link!), sentiment: null })),
+    ...p.examples.map(e => ({ title: e.title, url: e.url, host: e.source, sentiment: e.sentiment ?? null })),
+  ].filter((x, k, all) => /^https?:\/\//.test(x.url) && all.findIndex(y => y.url === x.url) === k)
+
+  const strip = (o: Record<string, number>) => Object.entries(o).filter(([k]) => k !== 'unknown').map(([name, n]) => ({ name, n })).slice(0, 5)
+  return {
+    v: 1,
+    brand: brand.name,
+    url: brand.url,
+    days,
+    at: now.toISOString(),
+    total: p.mentions_about_you,
+    sentiment,
+    daily,
+    voice: voice.slice(0, 6),
+    themes: strip(p.themes),
+    voices: strip(p.who_is_talking),
+    ai,
+    findings,
+    sources: sources.slice(0, 8),
+  }
+}
+
+/** The two lines that go in the text with the link. Numbers only, no filler. */
+export function summaryLines(d: ReportData): string[] {
+  const lines = [`your ${d.days}-day read on ${d.brand} is up 📈`]
+  const facts: string[] = []
+  facts.push(d.total ? `${d.total} mentions about you, ${pct(d.sentiment.positive, d.total)}% positive` : 'quiet stretch, nobody talked about you yet')
+  const rival = d.voice.find(v => !v.you)
+  const you = d.voice.find(v => v.you)
+  if (rival && you) facts.push(`you ${you.n} vs ${rival.name} ${rival.n} on share of voice`)
+  if (d.ai) facts.push(`named in ${d.ai.named} of ${d.ai.answers} AI answers`)
+  lines.push(`${facts.join(', ')}. charts, the play and receipts are on the page`)
+  return lines
+}
+
+export async function buildReport(env: Env, brand: Brand, days: number, now = new Date()): Promise<{ data: ReportData; findingIds: number[] }> {
+  const since = new Date(now.getTime() - days * 86_400_000).toISOString()
+  const [p, mentions, findings, ai] = await Promise.all([
+    perception(env.DB, brand, days),
+    mentionsSince(env.DB, brand.id, since).then(ms => ms.filter(m => m.tagged && m.relevant !== 0)),
+    env.DB.prepare(`SELECT id, body FROM finding WHERE brand_id = ? AND created_at >= datetime('now', ?) ORDER BY delivered_at IS NOT NULL, id DESC LIMIT 3`)
       .bind(brand.id, `-${days} days`)
       .all<{ id: number; body: string }>()
-  ).results
-  const ai = (
-    await env.DB.prepare(
+      .then(r => r.results),
+    env.DB.prepare(
       `SELECT engine, question, named, url FROM ai_answer WHERE brand_id = ? AND run_at >= (SELECT datetime(max(run_at), '-2 hours') FROM ai_answer WHERE brand_id = ?)`,
     )
       .bind(brand.id, brand.id)
       .all<AiRow>()
-  ).results
-  return composeReport(brand, p, findings, ai, days)
+      .then(r => r.results),
+  ])
+  return { data: composeReport({ brand, days, now, mentions, perception: p, findings, ai }), findingIds: findings.map(f => f.id) }
+}
+
+/** 128 random bits, url-safe: the link is the only key to the page. */
+export function reportId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export async function getReport(db: D1Database, id: string): Promise<ReportData | null> {
+  if (!/^[\w-]{20,40}$/.test(id)) return null
+  const row = await db.prepare('SELECT data FROM report WHERE id = ?').bind(id).first<{ data: string }>()
+  return row ? (JSON.parse(row.data) as ReportData) : null
 }
 
 /**
- * Sends the report: cards when the line has them, else bubbles; then the receipts. Marks the findings
- * it carries as delivered. Returns how it went out.
+ * Saves the snapshot and texts one bubble: the headline numbers, then the link alone on the last line so
+ * iMessage shows its preview. Marks the findings on the page as delivered. Returns the link, or null.
  */
-export async function sendReport(env: Env, out: Outbox, mcp: KeikiMcp, report: Report): Promise<'cards' | 'text' | 'none'> {
-  let how: 'cards' | 'text' | 'none' = 'none'
-  let messageId: string | null = null
-  if (report.slides.length >= 4 && out.room() >= 2 && (await mcp.has('render_cards'))) {
-    try {
-      const raw = await mcp.call('render_cards', {
-        slides: report.slides,
-        caption: report.caption,
-        fallback_text: report.fallback.join('\n\n'),
-      })
-      const r = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? '{}')
-      out.sentElsewhere('[cards]')
-      if (r.cards_delivered_as_media) how = 'cards'
-      else if (r.fell_back_to_text) how = 'text' // Keiki already sent the fallback text
-      messageId = r.message_id ?? null
-    } catch (error) {
-      console.warn('render_cards_failed', error instanceof Error ? error.message : error)
-    }
+export async function sendReport(env: Env, out: Outbox, report: { data: ReportData; findingIds: number[] }, workspaceId: string, brandId: number, origin: string | undefined) {
+  const base = (origin || env.SCOOP_PUBLIC_URL || '').replace(/\/$/, '')
+  if (!base || out.room() <= 0) return null
+  const id = reportId()
+  await env.DB.prepare('INSERT INTO report (id, workspace_id, brand_id, data) VALUES (?, ?, ?, ?)').bind(id, workspaceId, brandId, JSON.stringify(report.data)).run()
+  const link = `${base}/r/${id}`
+  const messageId = await out.send({ text: [...summaryLines(report.data), link].join('\n') })
+  for (const fid of report.findingIds) {
+    await env.DB.prepare("UPDATE finding SET delivered_at = coalesce(delivered_at, datetime('now')), message_id = coalesce(message_id, ?) WHERE id = ?").bind(messageId, fid).run()
   }
-  if (how === 'none') {
-    const room = Math.max(0, out.room() - (report.receipts.length ? 1 : 0))
-    const parts = report.fallback.length > room ? [...report.fallback.slice(0, Math.max(room - 1, 0)), report.fallback.slice(Math.max(room - 1, 0)).join('\n')] : report.fallback
-    for (const part of parts.slice(0, room)) messageId = (await out.send({ text: part })) ?? messageId
-    if (room) how = 'text'
-  }
-  if (report.receipts.length && out.room() > 0) {
-    const id = await out.send({ text: `receipts 🧾\n${report.receipts.join('\n')}` })
-    messageId ??= id
-  }
-  if (how !== 'none') {
-    for (const id of report.findingIds) {
-      await env.DB.prepare("UPDATE finding SET delivered_at = coalesce(delivered_at, datetime('now')), message_id = coalesce(message_id, ?) WHERE id = ?").bind(messageId, id).run()
-    }
-  }
-  return how
+  return link
 }

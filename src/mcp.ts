@@ -4,10 +4,11 @@ import { dynamicTool, jsonSchema } from 'ai'
 // doesn't: native iMessage polls (ask_question) and image card carousels (render_cards, when the Cards
 // capability is installed on the agent and a renderer is configured). The model gets ask_question with
 // Keiki's own schema; render_cards is called by code with numbers from the database, so a report card
-// can't carry a number the model made up. A tool the line can't do is simply absent.
+// can't carry a number the model made up. set_contact_card (the Contact cards ability) is also called by
+// code, once per conversation. A tool the line can't do is simply absent.
 // Minimal streamable-HTTP JSON-RPC client; responses may be JSON or a short SSE stream.
 
-const WANTED = new Set(['ask_question', 'render_cards'])
+const WANTED = new Set(['ask_question', 'render_cards', 'set_contact_card'])
 /** Tools the chat model may call itself. Card reports are built by code from stored numbers (src/report.ts). */
 const FOR_MODEL = new Set(['ask_question'])
 
@@ -17,6 +18,8 @@ export class KeikiMcp {
   private session: string | null = null
   private id = 0
   private listed: Promise<McpTool[]> | null = null
+  /** Every tool name the turn's MCP server listed, for the capability log. Null until listed or when unreachable. */
+  names: string[] | null = null
   constructor(
     private url: string,
     private token: string,
@@ -63,6 +66,7 @@ export class KeikiMcp {
     try {
       await this.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'scoop', version: '0.2.0' } })
       const listed = await this.rpc('tools/list', {})
+      this.names = (listed?.tools ?? []).map((t: McpTool) => t.name)
       return (listed?.tools ?? []).filter((t: McpTool) => WANTED.has(t.name))
     } catch (error) {
       console.warn('mcp_unavailable', error instanceof Error ? error.message : error)

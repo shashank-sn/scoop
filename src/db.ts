@@ -54,7 +54,7 @@ export async function setTz(db: D1Database, id: string, tz: string) {
   await db.prepare('UPDATE workspace SET tz = ? WHERE id = ?').bind(tz, id).run()
 }
 
-export async function logNotice(db: D1Database, workspaceId: string, kind: 'alert' | 'report' | 'findings' | 'send' | 'phase', result: string) {
+export async function logNotice(db: D1Database, workspaceId: string, kind: 'alert' | 'report' | 'findings' | 'send' | 'phase' | 'caps' | 'contact' | 'nudge' | 'checkin', result: string) {
   await db.prepare('INSERT INTO notice (workspace_id, kind, result) VALUES (?, ?, ?)').bind(workspaceId, kind, result.slice(0, 200)).run()
 }
 
@@ -243,7 +243,17 @@ export async function resetWorkspace(db: D1Database, id: string) {
       : []),
     db.prepare('DELETE FROM mention WHERE workspace_id = ?').bind(id),
     db.prepare('DELETE FROM finding WHERE workspace_id = ?').bind(id),
+    db.prepare('DELETE FROM checkin WHERE workspace_id = ?').bind(id),
+    db.prepare('DELETE FROM report WHERE workspace_id = ?').bind(id),
     db.prepare("UPDATE workspace SET profile = '{}', notes = '[]', alerts = 'urgent' WHERE id = ?").bind(id),
   ])
   return true
+}
+
+/** Whether Scoop's contact card went out in this conversation, or was tried in the last day (so a refusal isn't retried every turn). */
+export async function contactCardSent(db: D1Database, workspaceId: string) {
+  return !!(await db
+    .prepare("SELECT 1 FROM notice WHERE workspace_id = ? AND kind = 'contact' AND (result LIKE 'ok%' OR sent_at >= datetime('now', '-1 day')) LIMIT 1")
+    .bind(workspaceId)
+    .first())
 }

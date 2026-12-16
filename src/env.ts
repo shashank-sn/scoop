@@ -20,11 +20,17 @@ export type Env = {
   SCOOP_SOURCES?: string
   /** 'on' offers the model Keiki's native poll. Off by default: polls don't render on the shared line. */
   SCOOP_POLLS?: string
+  /** Seconds before the onboarding check-in (src/checkin.ts). Tests shorten it; unset means 210. */
+  SCOOP_CHECKIN_SECONDS?: string
+  /** Public origin for report links when a turn didn't come over HTTP (e.g. https://scoop.example.workers.dev). */
+  SCOOP_PUBLIC_URL?: string
 }
 
 export type Job =
-  | { type: 'turn'; turn: import('@onkeiki/channels').KeikiTurn; turnToken: string }
+  | { type: 'turn'; turn: import('@onkeiki/channels').KeikiTurn; turnToken: string; origin?: string }
   /** One phase of a scan (src/scan.ts). asked: the user asked for it, so results go out right away. */
   | { type: 'scan'; brandId: number; phase?: 'warm' | 'fast' | 'ai' | 'rest'; first?: boolean; asked?: boolean }
   /** One link of the background chain (src/tick.ts). */
   | { type: 'tick'; token: string }
+  /** The onboarding check-in, delayed a few minutes (src/checkin.ts). */
+  | { type: 'checkin'; workspaceId: string; token: string }

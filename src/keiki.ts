@@ -28,7 +28,7 @@ export async function keikiTurn(c: Context<{ Bindings: Env }>) {
   if (request.kind === 'turn') {
     // Turns are short (scans run as their own queue jobs), so they run right here and never wait in
     // line behind a scan. waitUntil gets 30 seconds after this response; runTurn keeps inside that.
-    c.executionCtx.waitUntil(runTurn(request.turn, request.turnToken, c.env))
+    c.executionCtx.waitUntil(runTurn(request.turn, request.turnToken, c.env, new URL(c.req.url).origin))
   }
   // A tapback on a finding is relevance feedback: dislikes make that kind of finding rank lower.
   if (request.kind === 'reaction') {

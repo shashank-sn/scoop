@@ -6,6 +6,7 @@ import { ENGINE_LABEL } from './aeo'
 import { onboardingTools } from './onboard'
 import { perception, searchMentions } from './perceive'
 import { startScan, warmScan } from './cron'
+import type { Mood } from './tapback'
 import { ALERT_MODES, DAILY_CAP, QUIET_FROM, QUIET_TO, validTz } from './volume'
 
 // The tools Scoop's chat model can call. Findings a scan produces are not written by the chat model:
@@ -17,12 +18,14 @@ export type TurnState = {
   /** Sends a bubble now. Returns false when the turn has no room left (Keiki allows 3 per turn). */
   say: (text: string, findingId?: number) => Promise<boolean>
   onScanStart?: () => Promise<void>
-  /** Builds the card report from stored numbers and sends it (cards if the line has them, else bubbles). */
+  /** Builds the report page from stored numbers and texts its link with the headline numbers. */
   report?: (days: number) => Promise<string>
   /** Set when this turn started a scan: the turn waits briefly for its first finding. */
   scan?: { brandId: number; since: string }
   /** True once a report went out in this turn: it speaks for itself, so the model's text is dropped. */
   reported?: boolean
+  /** The model's read of their message's mood, for the tapback (src/tapback.ts). */
+  mood?: Mood | null
 }
 
 /** What Scoop still doesn't know about them, in the order a person would ask. */
@@ -209,12 +212,21 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
     }),
     send_report: tool({
       description:
-        'Send the report: a swipeable card stack (or tidy bubbles if cards are not on this line) with mention counts, sentiment, share of voice, top findings, AI answer visibility and the play for the week, plus a receipts bubble with links. Use when they ask for a report, recap, summary or "the numbers".',
+        'Send the report: one text with the headline numbers and a link to a one-page read with charts (sentiment by day, share of mentions vs competitors, AI answer visibility), the findings (what happened, why it matters, what to do), the play for the week and the source links. Use when they ask for a report, recap, summary or "the numbers".',
       inputSchema: z.object({ days: z.number().int().min(1).max(30).default(7) }),
       execute: async ({ days }) => {
         if (!(await brand())) return needBrand
         if (!state.report) return 'Reports are not available in this turn.'
         return state.report(days)
+      },
+    }),
+    tapback: tool({
+      description:
+        'Set the tapback Scoop leaves on their message once your reply is out. laugh when they joked or were funny, fire when they complimented you or your work, love when they said something sweet or thanked you. Leave it out for plain chat: they get a thumbs up.',
+      inputSchema: z.object({ mood: z.enum(['laugh', 'fire', 'love']) }),
+      execute: async ({ mood }) => {
+        state.mood = mood
+        return 'set'
       },
     }),
     start_over: tool({
@@ -234,7 +246,7 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
       },
     }),
     set_alerts: tool({
-      description: `How often Scoop texts first. less: only the hottest stuff, at most ${DAILY_CAP.less} a day. urgent (default): when something needs a decision, at most ${DAILY_CAP.urgent} a day. more: also buyer-demand moments, at most ${DAILY_CAP.more} a day. daily: no interruptions, a card report every morning. weekly: Monday report only. off: never text first. Map "text me less" to less, "more" to more. Pass tz (IANA, like America/New_York) when they say where they are. Never texts first between ${QUIET_FROM}:00 and ${QUIET_TO}:00 their time.`,
+      description: `How often Scoop texts first. less: only the hottest stuff, at most ${DAILY_CAP.less} a day. urgent (default): when something needs a decision, at most ${DAILY_CAP.urgent} a day. more: also buyer-demand moments, at most ${DAILY_CAP.more} a day. daily: no interruptions, a report link every morning. weekly: Monday report only. off: never text first. Map "text me less" to less, "more" to more. Pass tz (IANA, like America/New_York) when they say where they are. Never texts first between ${QUIET_FROM}:00 and ${QUIET_TO}:00 their time.`,
       inputSchema: z.object({ mode: z.enum(ALERT_MODES as [string, ...string[]]).optional(), tz: z.string().optional() }),
       execute: async ({ mode, tz }) => {
         if (mode) await setAlerts(env.DB, workspaceId, mode)
