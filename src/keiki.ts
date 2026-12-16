@@ -1,6 +1,7 @@
 import { KeikiSignatureError, verifyKeikiRequest } from '@onkeiki/channels'
 import type { Context } from 'hono'
 import type { Env } from './env'
+import { ensureTick } from './tick'
 import { runTurn } from './turn'
 
 const LIKE = new Set(['like', 'love', 'emphasize', '👍', '❤️', '‼️', '🔥'])
@@ -20,6 +21,9 @@ export async function keikiTurn(c: Context<{ Bindings: Env }>) {
     if (error instanceof KeikiSignatureError) return c.json({ error: error.code }, 401)
     throw error
   }
+
+  // Every signed request keeps the background chain alive (src/tick.ts).
+  c.executionCtx.waitUntil(ensureTick(c.env).catch(e => console.error('tick_seed_failed', e instanceof Error ? e.message : e)))
 
   if (request.kind === 'turn') {
     // A queue consumer gets 15 minutes; waitUntil gets 30 seconds, too short for a first scan.

@@ -19,9 +19,5 @@
     "producers": [{ "binding": "JOBS", "queue": "scoop-jobs" }],
     // One job at a time, no batching delay, no retries: a turn must not be answered twice.
     "consumers": [{ "queue": "scoop-jobs", "max_batch_size": 1, "max_batch_timeout": 0, "max_retries": 0 }]
-  },
-  "triggers": {
-    // every 30 minutes: background scans. 03:30 UTC (9:00 IST): daily brief.
-    "crons": ["*/30 * * * *", "30 3 * * *"]
   }
 }
