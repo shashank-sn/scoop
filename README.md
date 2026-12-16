@@ -2,10 +2,6 @@
   <img src="brand/readme/banner.svg" alt="Scoop: a market intelligence analyst you text on iMessage. Decisions, not mentions." width="100%">
 </p>
 
-# Scoop
-
-**A market intelligence analyst you text on iMessage.**
-
 Scoop gets to know your company the way a person would on a first call. Then it watches how real people, the press and AI answer engines talk about you and your rivals, and texts you only when something needs a decision.
 
 It's built on [Keiki](https://onkeiki.com) (iMessage) and [Monid](https://monid.ai) (data), and runs on Cloudflare Workers.

@@ -31,7 +31,14 @@ header{display:flex;align-items:center;gap:10px;padding-bottom:28px;border-botto
 .top{padding:44px 0 8px}
 h1{font-size:40px;line-height:1.08;margin:0 0 12px;letter-spacing:-.035em;font-weight:650}
 .sub{color:var(--muted);margin:0;font-size:15px}
-section{margin-top:56px}
+details{margin-top:56px}
+summary{list-style:none;cursor:pointer;position:relative;padding-right:32px;-webkit-tap-highlight-color:transparent}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";position:absolute;right:6px;top:8px;width:8px;height:8px;border-right:1.5px solid var(--faint);border-bottom:1.5px solid var(--faint);transform:rotate(45deg);transition:transform .2s}
+details:not([open]) summary::after{transform:rotate(-45deg);top:9px}
+details:not([open]) summary .lede{margin-bottom:0}
+summary:hover h2{color:var(--accent-ink)}
+summary:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:6px}
 h2{font-size:20px;line-height:1.3;letter-spacing:-.02em;margin:0 0 6px;font-weight:600}
 .lede{color:var(--muted);font-size:15px;margin:0 0 20px}
 .stats{display:grid;grid-template-columns:repeat(2,1fr);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:36px}
@@ -41,7 +48,8 @@ h2{font-size:20px;line-height:1.3;letter-spacing:-.02em;margin:0 0 6px;font-weig
 .stat span{display:block;color:var(--muted);font-size:13px;margin-top:6px;line-height:1.4}
 .card{border:1px solid var(--line);border-radius:12px;padding:24px;background:var(--bg)}
 .card+.card{margin-top:12px}
-.card h3{margin:0;font-size:17px;line-height:1.4;font-weight:600;letter-spacing:-.01em}
+.card h3{margin:0 0 18px;padding-bottom:16px;border-bottom:1px solid var(--line);font-size:17px;line-height:1.4;font-weight:600;letter-spacing:-.01em}
+.card h3+.row{margin-top:0}
 .row{display:grid;grid-template-columns:120px 1fr;gap:12px;margin-top:14px;font-size:15px}
 .row .l{color:var(--faint)}
 @media (max-width:480px){.row{grid-template-columns:1fr;gap:2px}}
@@ -49,11 +57,23 @@ h2{font-size:20px;line-height:1.3;letter-spacing:-.02em;margin:0 0 6px;font-weig
 a{color:var(--accent-ink);text-decoration:none;word-break:break-word}
 a:hover{text-decoration:underline;text-underline-offset:3px}
 ol.play{margin:0;padding-left:22px}ol.play li{margin:0 0 10px;padding-left:4px}ol.play li:last-child{margin:0}
-.legend{display:flex;gap:18px;font-size:13px;color:var(--muted);margin-bottom:14px}
+.legend{display:flex;gap:18px;font-size:13px;color:var(--muted);margin-top:18px}
 .sw{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:1px}
-svg.chart{width:100%;height:auto;display:block}
-svg.chart text{fill:var(--faint);font-size:12px;font-family:inherit}
-.pos{fill:var(--pos)}.neg{fill:var(--neg)}.axis{stroke:var(--line);stroke-width:1}
+.legend .max{margin-left:auto;color:var(--faint)}
+.chart{display:flex;margin-top:52px;position:relative}
+.col{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;cursor:pointer;outline:none;-webkit-tap-highlight-color:transparent}
+.col .up,.col .down{display:flex;justify-content:center;width:100%;height:72px}
+.col .up{align-items:flex-end}.col .down{align-items:flex-start;border-top:1px solid var(--line)}
+.col i{display:block;width:min(22px,58%);border-radius:3px;transition:opacity .15s}
+.col .up i{margin-bottom:1px}.col .down i{margin-top:1px}
+.bp{background:var(--pos)}.bn{background:var(--neg)}
+.col .x{height:22px;padding-top:8px;font-size:12px;color:var(--faint);white-space:nowrap}
+.chart:hover .col:not(:hover) i,.chart:focus-within .col:not(:focus) i{opacity:.3}
+.col .tip{position:absolute;top:-10px;left:50%;transform:translate(-50%,-100%);background:var(--ink);color:#fff;font-size:12px;line-height:1.4;padding:7px 10px;border-radius:8px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s;z-index:2}
+.col .tip b{display:block;font-weight:600}
+.col .tip.l{left:0;transform:translateY(-100%)}.col .tip.r{left:auto;right:0;transform:translateY(-100%)}
+.col:hover .tip,.col:focus .tip{opacity:1}
+.col:focus-visible .x{color:var(--ink)}
 .bars{display:grid;gap:12px}
 .bar{display:grid;grid-template-columns:minmax(90px,38%) 1fr 2.5ch;gap:14px;align-items:center;font-size:15px}
 .bar .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
@@ -72,36 +92,29 @@ footer{margin-top:72px;padding-top:24px;border-top:1px solid var(--line);color:v
 footer .flower{width:18px;height:18px}
 `
 
-/** Diverging daily bars: positive mentions above the line, negative below. Neutral is in the table under it. */
+/**
+ * Diverging daily bars: positive above the line, negative below. Plain HTML, no script: each day is focusable,
+ * so a tap (or hover, or keyboard focus) shows that day's numbers and dims the other days.
+ */
 function sentimentChart(d: ReportData) {
-  const W = 340
-  const H = 170
-  const top = 10
-  const bottom = 24
-  const mid = top + (H - top - bottom) / 2
-  const half = (H - top - bottom) / 2 - 2
   const n = d.daily.length
   const max = Math.max(1, ...d.daily.map(x => Math.max(x.positive, x.negative)))
-  const slot = W / n
-  const bw = Math.max(3, Math.min(22, slot * 0.6))
   const every = Math.ceil(n / 4)
-  const bars = d.daily
+  const cols = d.daily
     .map((x, i) => {
-      const cx = slot * i + slot / 2
       const label = `${day(x.day)}: ${x.positive} positive, ${x.negative} negative, ${x.neutral} neutral`
-      const ph = (x.positive / max) * half
-      const nh = (x.negative / max) * half
+      const side = i < n / 4 ? ' l' : i >= n - n / 4 ? ' r' : ''
       return (
-        `<g><title>${esc(label)}</title><rect x="${cx - slot / 2}" y="${top}" width="${slot}" height="${H - top - bottom}" fill="transparent"/>` +
-        (ph ? `<rect class="pos" x="${(cx - bw / 2).toFixed(1)}" y="${(mid - ph - 1).toFixed(1)}" width="${bw.toFixed(1)}" height="${ph.toFixed(1)}" rx="3"/>` : '') +
-        (nh ? `<rect class="neg" x="${(cx - bw / 2).toFixed(1)}" y="${(mid + 1).toFixed(1)}" width="${bw.toFixed(1)}" height="${nh.toFixed(1)}" rx="3"/>` : '') +
-        (i % every === 0 || i === n - 1 ? `<text x="${cx}" y="${H - 6}" text-anchor="middle">${esc(day(x.day))}</text>` : '') +
-        '</g>'
+        `<div class="col" tabindex="0" aria-label="${esc(label)}">` +
+        `<span class="up">${x.positive ? `<i class="bp" style="height:${((x.positive / max) * 100).toFixed(1)}%"></i>` : ''}</span>` +
+        `<span class="down">${x.negative ? `<i class="bn" style="height:${((x.negative / max) * 100).toFixed(1)}%"></i>` : ''}</span>` +
+        `<span class="tip${side}"><b>${esc(day(x.day))}</b>${x.positive} positive · ${x.negative} negative · ${x.neutral} neutral</span>` +
+        `<span class="x">${i % every === 0 || i === n - 1 ? esc(day(x.day)) : ''}</span></div>`
       )
     })
     .join('')
-  return `<div class="legend"><span><i class="sw" style="background:var(--pos)"></i>Positive</span><span><i class="sw" style="background:var(--neg)"></i>Negative</span></div>
-<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Positive and negative mentions per day"><line class="axis" x1="0" x2="${W}" y1="${mid}" y2="${mid}"/>${bars}<text x="2" y="${top + 10}" text-anchor="start">${max}</text></svg>
+  return `<div class="chart" role="group" aria-label="Positive and negative mentions per day">${cols}</div>
+<div class="legend"><span><i class="sw" style="background:var(--pos)"></i>Positive</span><span><i class="sw" style="background:var(--neg)"></i>Negative</span><span class="max">Tallest bar: ${max}</span></div>
 <p class="note">${d.sentiment.positive} positive, ${d.sentiment.negative} negative, ${d.sentiment.neutral} neutral or mixed, out of ${d.total} mentions about you. Tap a day for its numbers.</p>`
 }
 
@@ -142,11 +155,11 @@ export function renderReport(d: ReportData, pageUrl: string, origin: string) {
     : `<div class="card"><h3>nothing needs a move right now</h3><p>no shift big enough to act on in this window. keep shipping, Scoop keeps watching.</p></div>`
   const moves = d.findings.map(f => f.todo).filter(Boolean)
   const ai = d.ai
-    ? `<section><h2>What AI answer engines say</h2><p class="lede">We asked ${esc(d.ai.engines.join(', '))} your buyers' questions. You were named in ${d.ai.named} of ${d.ai.answers} answers, and first in ${d.ai.first}.</p>
+    ? `<details open><summary><h2>What AI answer engines say</h2><p class="lede">We asked ${esc(d.ai.engines.join(', '))} your buyers' questions. You were named in ${d.ai.named} of ${d.ai.answers} answers, and first in ${d.ai.first}.</p></summary>
 <div class="card">${bars(d.ai.names, 'answers')}
 <table><tr><th>Engine</th><th>Question</th><th>Named, in order</th></tr>${d.ai.rows
         .map(r => `<tr><td>${link(r.url, r.engine)}</td><td>${esc(r.question)}</td><td>${esc(r.named.join(', ') || 'None of you')}</td></tr>`)
-        .join('')}</table></div></section>`
+        .join('')}</table></div></details>`
     : ''
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -173,16 +186,16 @@ export function renderReport(d: ReportData, pageUrl: string, origin: string) {
 <div class="top"><h1>${esc(d.brand)}, the read</h1>
 <p class="sub">Last ${d.days} days, as of ${esc(day(d.at))}${d.url ? ` · ${link(/^https?:/.test(d.url) ? d.url : `https://${d.url}`, d.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}` : ''}</p></div>
 <div class="stats">${tiles.map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('')}</div>
-<section><h2>What happened</h2><p class="lede">Why each one matters to your buyer, and what to do next.</p>
-${findings}</section>
-${moves.length ? `<section><h2>The play this week</h2><p class="lede">In order of impact.</p><div class="card"><ol class="play">${moves.map(m => `<li>${esc(m)}</li>`).join('')}</ol></div></section>` : ''}
-<section><h2>Sentiment by day</h2><p class="lede">Positive mentions above the line, negative below.</p>
-<div class="card">${d.total ? sentimentChart(d) : '<p style="margin:0">No mentions about you in this window yet, so there is no chart.</p>'}</div></section>
-<section><h2>Share of mentions</h2><p class="lede">You against the rivals you named, last ${d.days} days. General category talk is left out.</p>
-<div class="card">${rivals.length ? bars(d.voice, 'mentions') : '<p style="margin:0">No competitors named yet. Tell Scoop who you lose deals to.</p>'}</div></section>
+<details open><summary><h2>What happened</h2><p class="lede">Why each one matters to your buyer, and what to do next.</p></summary>
+${findings}</details>
+${moves.length ? `<details open><summary><h2>The play this week</h2><p class="lede">One move for each finding above.</p></summary><div class="card"><ol class="play">${moves.map(m => `<li>${esc(m)}</li>`).join('')}</ol></div></details>` : ''}
+<details open><summary><h2>Sentiment by day</h2><p class="lede">Positive mentions above the line, negative below.</p></summary>
+<div class="card">${d.total ? sentimentChart(d) : '<p style="margin:0">No mentions about you in this window yet, so there is no chart.</p>'}</div></details>
+<details open><summary><h2>Share of mentions</h2><p class="lede">You against the rivals you named, last ${d.days} days. General category talk is left out.</p></summary>
+<div class="card">${rivals.length ? bars(d.voice, 'mentions') : '<p style="margin:0">No competitors named yet. Tell Scoop who you lose deals to.</p>'}</div></details>
 ${ai}
-${d.themes.length ? `<section><h2>What people talk about</h2>${d.voices.length ? `<p class="lede">Mostly ${esc(d.voices.map(v => `${v.name} (${v.n})`).join(', '))}.</p>` : ''}<div class="card">${bars(d.themes, 'mentions')}</div></section>` : ''}
-${d.sources.length ? `<section><h2>Receipts</h2><p class="lede">Every claim above comes from these.</p><div class="card"><ul class="receipts">${d.sources.map(s => `<li>${link(s.url, s.title || s.url)}<small>${esc(s.host)}${s.sentiment ? ` · ${esc(s.sentiment)}` : ''}</small></li>`).join('')}</ul></div></section>` : ''}
+${d.themes.length ? `<details open><summary><h2>What people talk about</h2>${d.voices.length ? `<p class="lede">Mostly ${esc(d.voices.map(v => `${v.name} (${v.n})`).join(', '))}.</p>` : ''}</summary><div class="card">${bars(d.themes, 'mentions')}</div></details>` : ''}
+${d.sources.length ? `<details open><summary><h2>Receipts</h2><p class="lede">Every claim above comes from these.</p></summary><div class="card"><ul class="receipts">${d.sources.map(s => `<li>${link(s.url, s.title || s.url)}<small>${esc(s.host)}${s.sentiment ? ` · ${esc(s.sentiment)}` : ''}</small></li>`).join('')}</ul></div></details>` : ''}
 <footer>${FLOWER}<span>Made by Scoop. A snapshot that doesn't change after it's sent. Reply in iMessage to dig in.</span></footer>
 </main></body></html>`
 }
