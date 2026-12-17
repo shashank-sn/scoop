@@ -69,10 +69,6 @@ https://www.reddit.com/r/email/comments/1yhmm7t/mailgun_alternative_for_specific
 5. **Writing.** A model turns each cluster into what happened, why it matters to your buyer and what to do. It uses only the evidence and what you told Scoop about your edge. The code adds the link.
 6. **Delivery.** Findings arrive in the reply, or later through Keiki notices when Scoop texts first. Quiet hours, daily caps and a decision model gate every text you didn't ask for. The weekly report is built from stored numbers, never by the model.
 
-## A note on X
-
-The organizers asked builders to avoid X scraping. Scoop's X source goes through Monid's X endpoints, which are scrapers, and it's on in this demo by choice. It's one source of several, and the product doesn't depend on it. To turn it off, set `SCOOP_SOURCES=reddit,news,web` on the Worker.
-
 ## Business use cases
 
 - **Founders and small teams without a marketing analyst.** Find out when a buyer is shopping, a rival is slipping or your customers are unhappy, without opening a dashboard.
