@@ -1,6 +1,6 @@
-import type { Brand } from './db'
+import type { Brand } from '../lib/db'
 import type { Cluster } from './detect'
-import type { Env } from './env'
+import type { Env } from '../env'
 
 // AEO/GEO: ask the answer engines a buyer's question and record which brands they name, in what order.
 // All three are real engine output through Monid, not a model pretending to be one:

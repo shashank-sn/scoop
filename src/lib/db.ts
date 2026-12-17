@@ -1,5 +1,5 @@
-import { guessTz } from './volume'
-import type { TaggedMention } from './detect'
+import { guessTz } from '../schedule/volume'
+import type { TaggedMention } from '../scan/detect'
 
 export type Brand = {
   id: number

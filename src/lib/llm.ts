@@ -1,5 +1,5 @@
 import { generateText } from 'ai'
-import type { Env } from './env'
+import type { Env } from '../env'
 import { withFallback, type Role } from './model'
 
 /** One model call that must return JSON, on the role's models with fallback. Null when nothing parses. */

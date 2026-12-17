@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { cancelCheckin, CHECKIN_SECONDS, checkinGate, checkinJob, checkinOpen, nudgeText, scheduleCheckin } from '../src/checkin.ts'
+import { cancelCheckin, CHECKIN_SECONDS, checkinGate, checkinJob, checkinOpen, nudgeText, scheduleCheckin } from '../src/schedule/checkin.ts'
 
 const WS = '+15555550100'
 const NOON_UTC = new Date('2026-12-16T12:00:00Z')

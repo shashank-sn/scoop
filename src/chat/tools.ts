@@ -1,13 +1,13 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import { getBrand, getWorkspace, remember, resetWorkspace, saveBrand, saveProfile, setAlerts, setTz, type Brand } from './db'
-import type { Env } from './env'
-import { ENGINE_LABEL } from './aeo'
+import { getBrand, getWorkspace, remember, resetWorkspace, saveBrand, saveProfile, setAlerts, setTz, type Brand } from '../lib/db'
+import type { Env } from '../env'
+import { ENGINE_LABEL } from '../scan/aeo'
 import { onboardingTools } from './onboard'
-import { perception, searchMentions } from './perceive'
-import { startScan, warmScan } from './cron'
+import { perception, searchMentions } from '../report/perceive'
+import { startScan, warmScan } from '../schedule/jobs'
 import type { Mood } from './tapback'
-import { ALERT_MODES, DAILY_CAP, QUIET_FROM, QUIET_TO, validTz } from './volume'
+import { ALERT_MODES, DAILY_CAP, QUIET_FROM, QUIET_TO, validTz } from '../schedule/volume'
 
 // The tools Scoop's chat model can call. Findings a scan produces are not written by the chat model:
 // they are queued on `brief` and sent as their own bubbles after the reply, with their links.
@@ -24,7 +24,7 @@ export type TurnState = {
   scan?: { brandId: number; since: string }
   /** True once a report went out in this turn: it speaks for itself, so the model's text is dropped. */
   reported?: boolean
-  /** The model's read of their message's mood, for the tapback (src/tapback.ts). */
+  /** The model's read of their message's mood, for the tapback (src/chat/tapback.ts). */
   mood?: Mood | null
 }
 

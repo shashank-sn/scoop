@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { detectAeo, namedInOrder } from '../src/aeo.ts'
+import { detectAeo, namedInOrder } from '../src/scan/aeo.ts'
 
 const brand = { id: 1, workspace_id: 'w', name: 'Linear', url: null, sells: 'issue tracking', buyer: 'startup eng teams', competitors: ['Jira', 'Shortcut'], confirmed: 1, last_scan_at: null, last_ai_at: null }
 const row = (engine, named) => ({ engine, question: 'best issue tracker for startups', named: JSON.stringify(named), url: 'https://chatgpt.com/?prompt=x', run_at: '2026-12-16 05:00:00' })

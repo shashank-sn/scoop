@@ -1,6 +1,6 @@
-import { toneNote } from './guards'
-import { mentionsSince, type Brand, type MentionRow } from './db'
-import { hostOf } from './write'
+import { toneNote } from '../chat/guards'
+import { mentionsSince, type Brand, type MentionRow } from '../lib/db'
+import { hostOf } from '../scan/write'
 
 // The data behind "how are people seeing us?": sentiment, themes, who is talking, and share of voice
 // against competitors. The model turns it into a short natural answer.

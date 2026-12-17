@@ -1,6 +1,6 @@
-import type { Brand, MentionRow } from './db'
-import type { Env } from './env'
-import { json } from './llm'
+import type { Brand, MentionRow } from '../lib/db'
+import type { Env } from '../env'
+import { json } from '../lib/llm'
 
 // Perception tagging: one cheap model call per 20 mentions, run in parallel. Tags feed detection, search and the
 // perception summary. A user can correct a tag in chat, and corrected rows are never re-tagged.

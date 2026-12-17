@@ -2,8 +2,8 @@
 // that only keeps play steps tied to a real finding. Run: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { acceptDraft, priorityOf, rankFindings } from '../src/synthesize.ts'
-import { renderReport } from '../src/page.ts'
+import { acceptDraft, priorityOf, rankFindings } from '../src/report/synthesize.ts'
+import { renderReport } from '../src/report/page.ts'
 import { sample } from './report.test.mjs'
 
 test('priorityOf maps decision scores to labels', () => {
@@ -58,7 +58,7 @@ test('page shows bottom line, priority pill, play with source, and model credit'
 })
 
 test('a chat-turn report reuses the synthesis the queue job cached, without calling a model', async () => {
-  const { synthesize, synthKey } = await import('../src/synthesize.ts')
+  const { synthesize, synthKey } = await import('../src/report/synthesize.ts')
   const d = sample()
   const cached = { findings: d.findings.map(f => ({ ...f, priority: 'act' })), bottomLine: 'Cached line.', play: [], models: { decide: 'jev-1.13', write: 'glm-5.3' } }
   const asked = []

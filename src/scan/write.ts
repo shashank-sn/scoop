@@ -1,7 +1,7 @@
-import { getWorkspace, type Brand } from './db'
+import { getWorkspace, type Brand } from '../lib/db'
 import type { Cluster, Kind } from './detect'
-import type { Env } from './env'
-import { json } from './llm'
+import type { Env } from '../env'
+import { json } from '../lib/llm'
 
 // Turns detected clusters into findings: what happened, why it matters to the buyer, what to do.
 // The model writes the three lines from the evidence only; the code adds the counts and the link,

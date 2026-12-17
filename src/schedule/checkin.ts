@@ -1,6 +1,6 @@
-import { getBrand, getWorkspace, logNotice, type Brand } from './db'
-import type { Env, Job } from './env'
-import { notify } from './notify'
+import { getBrand, getWorkspace, logNotice, type Brand } from '../lib/db'
+import type { Env, Job } from '../env'
+import { notify } from '../keiki/notify'
 import { DAILY_CAP, isQuiet, type AlertMode } from './volume'
 
 // The check-in. When Scoop asks an onboarding question and they go quiet, Scoop texts once, a few minutes

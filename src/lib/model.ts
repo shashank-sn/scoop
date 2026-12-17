@@ -1,7 +1,7 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { createTypeSafeAi } from '@ai-sdk/typesafe-ai'
 import { experimental_decide as decide } from 'ai'
-import type { Env } from './env'
+import type { Env } from '../env'
 
 const OPENCODE_ZEN_OPENAI = 'https://opencode.ai/inference/openai/v1'
 const OPENCODE_DECISIONS = 'https://opencode.ai/inference/systemone/v1'

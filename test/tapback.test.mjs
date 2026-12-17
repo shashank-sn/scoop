@@ -1,7 +1,7 @@
 // Unit tests for tapbacks: which mood a message has, and what replaces 👀 once the reply is out. Run: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DONE, finalTapback, moodOf, THINKING } from '../src/tapback.ts'
+import { DONE, finalTapback, moodOf, THINKING } from '../src/chat/tapback.ts'
 
 test('jokes get haha', () => {
   for (const t of ['hahaha', 'lmao fair', 'lol ok', "i'm dead 💀", 'ahahah that is rude', '😂😂']) assert.equal(moodOf(t), 'laugh', t)

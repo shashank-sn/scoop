@@ -1,5 +1,5 @@
-import type { Env } from './env'
-import { json } from './llm'
+import type { Env } from '../env'
+import { json } from '../lib/llm'
 
 // A quick editor pass on every chat reply, on the fast tag model. It fixes two things the chat model
 // gets wrong: speaking as the user's company ("we're building cal.com") and one-liners that are garbled

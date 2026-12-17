@@ -1,14 +1,14 @@
-import { getBrandById, getWorkspace, mentionsSince, type Brand } from './db'
+import { getBrandById, getWorkspace, mentionsSince, type Brand } from '../lib/db'
 import { synthesize } from './synthesize'
-import type { Env } from './env'
+import type { Env } from '../env'
 import { perception } from './perceive'
-import type { Outbox } from './send'
-import { ENGINE_LABEL } from './aeo'
-import { hostOf } from './write'
+import type { Outbox } from '../keiki/send'
+import { ENGINE_LABEL } from '../scan/aeo'
+import { hostOf } from '../scan/write'
 
 // The report as a link. iMessage on the shared line has no cards or app UI, so the report is a short text
 // (two lines of the headline numbers) plus a link to a one-page read with charts, served by this Worker at
-// /r/<id> (src/page.ts). The page is a frozen snapshot, built by code from stored mentions, findings and AI
+// /r/<id> (src/report/page.ts). The page is a frozen snapshot, built by code from stored mentions, findings and AI
 // answers, so every number is real and every claim carries its source link.
 
 type AiRow = { engine: string; question: string; named: string; url: string | null }
@@ -39,7 +39,7 @@ export type ReportData = {
     rows: { engine: string; question: string; named: string[]; url: string | null }[]
   }
   findings: { what: string; why: string; todo: string; link: string | null; priority?: 'act' | 'plan' | 'watch' | null }[]
-  /** Written by the write model from the ranked findings and the numbers (src/synthesize.ts). */
+  /** Written by the write model from the ranked findings and the numbers (src/report/synthesize.ts). */
   bottomLine?: string
   play?: { do: string; why: string; link: string | null }[]
   /** Which models ranked and wrote this report, shown on the page. */

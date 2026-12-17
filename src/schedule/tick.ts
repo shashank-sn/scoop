@@ -1,4 +1,4 @@
-import type { Env } from './env'
+import type { Env } from '../env'
 
 // Background schedule as a queue chain instead of Cron Triggers (the account has no free cron slot).
 // One row in `tick` names the only tick message allowed to run. A tick claims itself by swapping the
