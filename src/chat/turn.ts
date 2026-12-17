@@ -1,6 +1,6 @@
 import { completeWithRetry, createTurnClient, keikiMessagesPrompt, type KeikiTurn } from '@onkeiki/channels'
 import { generateText, type ModelMessage, type StepResult } from 'ai'
-import { contactCardSent, ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace } from '../lib/db'
+import { contactCardSent, ensureWorkspace, findingByMessage, getBrand, getQueries, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace, setSchedule } from '../lib/db'
 import { polish } from './polish'
 import { unquoteInvented } from './guards'
 import type { Env } from '../env'
@@ -8,17 +8,20 @@ import { chatModel, modelIds, withFallback } from '../lib/model'
 import { prefetchSite, siteContext } from './onboard'
 import { instructions } from './persona'
 import { channelTools, KeikiMcp } from '../keiki/mcp'
-import { Outbox, toBubbles } from '../keiki/send'
+import { Outbox } from '../keiki/send'
+import { shapeReply } from './shape'
+import { PLAN_CONTEXT, PLAN_MARK, planText } from './plan'
 import { onboardingGaps, scoopTools, type TurnState } from './tools'
-import { REPORT_NOTE } from '../schedule/jobs'
+import { ALERT_NOTE, REPORT_NOTE } from '../schedule/jobs'
 import { buildReport, sendReport } from '../report/report'
 import { cancelCheckin, CHECKIN_CONTEXT, CHECKIN_NOTE, checkinOpen, nudgeText, scheduleCheckin } from '../schedule/checkin'
 import { finalTapback, THINKING } from './tapback'
 
-// One Keiki turn. Order of bubbles: the model's reply, then any findings (from a scan in this turn,
-// or queued by a background scan), each as its own bubble so a tapback or threaded reply lands on one finding.
-const QUIET_FIRST_PASS =
-  "first pass: nothing from buyers, switchers or angry users that needs you right now. the deeper pass (news, X, the AI answer engines) is still running, i'll text if it turns something up"
+// One Keiki turn. Order of bubbles: the model's reply (shaped into short texts, src/chat/shape.ts), then a
+// finding that is due (from a scan in this turn, or an alert held back), each as its own bubble so a tapback or
+// threaded reply lands on one finding. The turn that starts the first scan ends with the plan bubble (src/chat/plan.ts).
+// The first pass only read reddit. It says that, and never that nothing matters: the deeper pass may still find something.
+const QUIET_FIRST_PASS = "reddit's quiet on you so far. still reading news, X and the AI answer engines, i'll text when something's worth your time"
 
 /**
  * Hard budget for a chat turn's own work (model, retry, editor), from the turn's start. Turns run in waitUntil,
@@ -34,14 +37,17 @@ const POLISH_MAX_MS = 4_000
 /** Keiki history sent to the model. Older turns only make every step slower. */
 const HISTORY_TURNS = 16
 /** Tools whose result the model doesn't need to read: once a step has text and only these, the reply is done. */
-const FIRE_AND_FORGET = new Set(['save_profile', 'remember', 'set_alerts', 'correct_mention', 'save_brand', 'tapback'])
+const FIRE_AND_FORGET = new Set(['save_profile', 'remember', 'set_alerts', 'set_report_schedule', 'correct_mention', 'save_brand', 'tapback'])
 const SLOW_LINE = 'my brain buffered on that one, my bad. send it again?'
 /** A turn that started a scan waits for its first finding until this long after the turn began. */
-const TURN_WAIT_MS = 25_000
+const TURN_WAIT_MS = 22_000
+/** Past this, bubbles go out with a short gap: Cloudflare stops a turn's waitUntil work 30 s after the webhook. */
+const PACE_UNTIL_MS = 25_000
 
 export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, origin?: string): Promise<void> {
   const client = createTurnClient({ turnUrl: turn.keiki.turnUrl, turnToken })
   const out = new Outbox(turn.keiki.turnUrl, turnToken, turn.turnId)
+  out.until = Date.now() + PACE_UNTIL_MS
   const db = env.DB
   const workspaceId = turn.conversationId
   try {
@@ -79,7 +85,8 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
         const ws = await getWorkspace(db, workspaceId)
         await sendReport(env, out, await buildReport(env, brand, ws?.alerts === 'daily' ? 2 : 7), workspaceId, brand.id, origin)
       } else {
-        await deliverPending(db, workspaceId, out)
+        // An alert is one finding on its own; a scan they asked for may have two more.
+        await deliverPending(db, workspaceId, out, note.includes(ALERT_NOTE) ? 1 : 2)
       }
       await logSends(db, workspaceId, turn, out)
       await completeWithRetry(client, { status: 'completed' })
@@ -107,6 +114,8 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
     const known = Object.entries(profile).filter(([, v]) => v)
     if (known.length) context.push(`What they told you about themselves: ${known.map(([k, v]) => `${k}: ${v}`).join('; ')}`)
     if (afterCheckin && brand && !brand.confirmed) context.push(CHECKIN_CONTEXT)
+    const lastSaid = [...turn.history].reverse().find(h => h.role === 'assistant')?.content ?? ''
+    if (ws?.schedule.status === 'asked' && lastSaid.includes(PLAN_MARK)) context.push(PLAN_CONTEXT)
     if (!brand?.confirmed) {
       const gaps = onboardingGaps({ brand, profile })
       context.push(
@@ -229,32 +238,34 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
       : state.sent
         ? real.filter(p => p.replace(/[^a-z]/gi, '').length >= 25 && !/scan|on it|finding/i.test(p))
         : real
-    // Proof asked on a finding: the links go out even if the model forgot them.
-    if (finding && !kept.some(p => /https?:\/\//.test(p)) && findingLinks.length) kept.push(findingLinks.slice(0, 4).join('\n'))
-    const lastSaid = [...turn.history].reverse().find(h => h.role === 'assistant')?.content ?? ''
+    // Proof asked on a finding: its own link goes out even if the model forgot it.
+    if (finding && !kept.some(p => /https?:\/\//.test(p)) && findingLinks.length) kept.push(findingLinks.slice(0, 2).join('\n'))
     // The editor pass only when the budget has room for it; otherwise the unedited reply goes out.
     const userSaid = [...turn.history.filter(h => h.role !== 'assistant').map(h => h.content), userText].join('\n')
     const edited = left() >= POLISH_MIN_LEFT_MS
       ? await polish(env, { brand: brand?.name ?? null, user: userText, previous: lastSaid, parts: kept, timeoutMs: Math.min(POLISH_MAX_MS, left() - 1_500) })
       : kept
-    const text = unquoteInvented(edited, userSaid).join('\n\n')
-    if (!text && !out.bubbles.length && !native.deferred.length) throw new Error('empty_model_reply')
+    const reply = unquoteInvented(edited, userSaid)
+    if (!reply.some(p => p.trim()) && !out.bubbles.length && !native.deferred.length) throw new Error('empty_model_reply')
     if (!turn.silent) {
       const threadReply = finding?.message_id ?? undefined
       // Room left after bubbles already sent during the turn (scan updates) and any poll or card stack.
+      // At most one link, or two when they asked for proof on a finding.
       const replyRoom = out.room() - native.deferred.length
-      if (text && replyRoom > 0) for (const bubble of toBubbles(text, replyRoom)) await out.send({ text: bubble, replyTo: threadReply })
+      for (const bubble of shapeReply(reply, { room: replyRoom, maxLinks: finding ? 2 : 1 })) await out.send({ text: bubble, replyTo: threadReply })
       // Polls and card stacks go last, so they arrive under the text that sets them up.
       out.bubbles.push(...native.deferred.map(d => ({ text: `[${d.name}]` })))
       if (state.scan) {
         // The scan runs as a queue job; hold this turn open briefly so its first finding arrives in this
         // reply (the only path Keiki Tests can show). Anything later is texted by a notice, or waits for
-        // their next message.
+        // their next message. The first scan keeps the last bubble for the plan.
+        const planDue = ws?.schedule.status === 'unasked' && (await getBrand(db, workspaceId))?.confirmed
+        const room = () => out.room() - (planDue ? 1 : 0)
         let found = false
-        while (out.room() > 0 && Date.now() - turnStart < TURN_WAIT_MS) {
+        while (room() > 0 && Date.now() - turnStart < TURN_WAIT_MS) {
           const ready = await pendingSince(db, state.scan.brandId, state.scan.since)
           if (ready.length) {
-            await sendFindings(db, out, ready.slice(0, out.room()))
+            await sendFindings(db, out, ready.slice(0, 1))
             found = true
             break
           }
@@ -262,10 +273,14 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
           await new Promise(r => setTimeout(r, 1_000))
         }
         // Nothing real in the first pass: say so plainly instead of padding.
-        if (!found && out.room() > 0) {
-          await out.send({ text: QUIET_FIRST_PASS })
+        if (!found && room() > 0) await out.send({ text: QUIET_FIRST_PASS })
+        if (planDue && out.room() > 0) {
+          const b = (await getBrand(db, workspaceId))!
+          const problems = (await getQueries(db, b.id)).filter(q => q.about === 'category').map(q => q.text)
+          await out.send({ text: planText({ competitors: b.competitors, buyerProblems: problems, schedule: ws!.schedule }) })
+          await setSchedule(db, workspaceId, { status: 'asked' })
         }
-      } else if (out.room() > 0) await deliverPending(db, workspaceId, out)
+      } else if (out.room() > 0) await deliverPending(db, workspaceId, out, 1)
       for (const d of native.deferred) await d.run().catch(error => console.warn('native_failed', d.name, error instanceof Error ? error.message : error))
       if (!turn.heldBack) await sendContactCard(db, workspaceId, out, mcp)
       // The reply is out: 👀 becomes 👍, or haha / 🔥 / ❤️ when their message had that mood.
@@ -308,8 +323,8 @@ async function sendFindings(db: D1Database, out: Outbox, findings: { id: number;
   }
 }
 
-async function deliverPending(db: D1Database, workspaceId: string, out: Outbox) {
-  const pending = await pendingFindings(db, workspaceId)
+async function deliverPending(db: D1Database, workspaceId: string, out: Outbox, limit: number) {
+  const pending = await pendingFindings(db, workspaceId, Math.min(limit, out.room()))
   await sendFindings(db, out, pending)
 }
 

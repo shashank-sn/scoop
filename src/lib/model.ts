@@ -11,7 +11,7 @@ const OPENCODE_DECISIONS = 'https://opencode.ai/inference/systemone/v1'
 //   chat    SCOOP_MODEL         the conversation and its tool calls (required)
 //   write   SCOOP_MODEL_WRITE   finding write-ups, the words the founder acts on (default: chat)
 //   tag     SCOOP_MODEL_TAG     batch sentiment/intent tagging, many calls (default: chat)
-//   decide  SCOOP_MODEL_DECIDE  a decision model for "text them now?" (optional; without it every urgent finding texts)
+//   decide  SCOOP_MODEL_DECIDE  a decision model: report ranking and which finding is worth a text (optional; without it the finding kind decides)
 // Models must be served on the chat-completions format, except decide (SystemOne decisions API).
 export type Role = 'chat' | 'write' | 'tag'
 
@@ -63,34 +63,6 @@ export async function decideEach(env: Env, state: string, question: string, item
     return items.map((_, i) => (typeof answers[`item_${i}`]?.probability === 'number' ? answers[`item_${i}`].probability : null))
   } catch (error) {
     console.warn('decide_each_failed', error instanceof Error ? error.message.slice(0, 200) : error)
-    return null
-  }
-}
-
-/**
- * Probability that a finding is worth interrupting the founder for, from an OpenCode decision model.
- * Returns null when no decision model is configured or the call fails, so the caller decides.
- */
-export async function interruptProbability(env: Env, text: string): Promise<number | null> {
-  const id = decideModelId(env)
-  if (!id) return null
-  try {
-    const provider = createTypeSafeAi({ apiKey: env.OPENCODE_API_KEY, baseURL: OPENCODE_DECISIONS })
-    const result = await decide({
-      model: provider.decisionModel(id),
-      state: [{ type: 'text', text }],
-      questions: {
-        interrupt: {
-          type: 'boolean',
-          instructions: "Should the brand's founder get a text about this right now, instead of reading it in tomorrow's brief? Yes only if waiting a day could cost customers or a time-limited chance.",
-        },
-      },
-      abortSignal: AbortSignal.timeout(10_000),
-    })
-    const answer = (result as any).answers?.interrupt
-    return typeof answer?.probability === 'number' ? answer.probability : null
-  } catch (error) {
-    console.warn('decide_failed', error instanceof Error ? error.message.slice(0, 200) : error)
     return null
   }
 }

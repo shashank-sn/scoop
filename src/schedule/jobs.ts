@@ -1,19 +1,19 @@
 import { getBrandById, getWorkspace, logNotice, noticeStats, sqliteMs } from '../lib/db'
 import type { Env, Job } from '../env'
-import { interruptProbability } from '../lib/model'
+import { decideEach } from '../lib/model'
 import { notify } from '../keiki/notify'
 import { runScan } from '../scan/scan'
 import { claimTick } from './tick'
-import { mayInterrupt, reportDue } from './volume'
+import { alertGate, pickAlert, reportDue } from './volume'
 
 // Background jobs. The sweep runs on every link of the queue chain in src/schedule/tick.ts (the account
 // has no cron slots). Every tick (30 minutes):
 // - queue a scan for each brand that is due
-// - text first about urgent findings, inside their volume rules (src/schedule/volume.ts): right kind, a decision
-//   model says it's worth the interruption, not in their quiet hours, under their daily cap
-// - send the card report at 9am their time: daily on 'daily', Mondays otherwise
+// - text first about the one finding a decision model says needs a move this week, inside their volume rules
+//   (src/schedule/volume.ts): not paused, not in their quiet hours, under their daily cap, never the same finding twice
+// - send the report link in their slot: weekly on the day and hour they agreed to (Monday 9am by default), daily on 'daily'
 const BRANDS_PER_TICK = 20
-const ALERT_NOTE = 'scoop: alert'
+export const ALERT_NOTE = 'scoop: alert'
 export const REPORT_NOTE = 'scoop: report'
 
 /** One tick of the queue chain. Stale or duplicate ticks do nothing. */
@@ -54,7 +54,7 @@ export async function scanJob(env: Env, job: Extract<Job, { type: 'scan' }>) {
     !!(await env.DB.prepare("SELECT 1 FROM mention WHERE brand_id = ? AND found_at >= datetime('now', '-2 hours') AND tagged = 1 LIMIT 1")
       .bind(brand.id)
       .first())
-  const result = await runScan(env, brand, { phase, first, skipSearch: warm && first })
+  const result = await runScan(env, brand, { phase, first, skipSearch: warm && first, asked: job.asked })
   await logNotice(env.DB, brand.workspace_id, 'phase', `${brand.id}:${phase}:${result.findings.length}`)
   if (phase === 'warm') return
   // fast -> ai (about once a day) -> rest. Each is its own job, under 50 subrequests.
@@ -91,41 +91,68 @@ export async function startScan(env: Env, brandId: number, first: boolean) {
   await env.JOBS.send({ type: 'scan', brandId, phase: 'fast', first, asked: true })
 }
 
-/** Urgent findings held back by quiet hours or the cap go out once the window opens. */
+/** Findings held back by quiet hours, a pause or the cap get another look once the window opens. */
 async function nudgeHeld(env: Env) {
   const rows = await env.DB.prepare(
-    `SELECT DISTINCT workspace_id FROM finding WHERE delivered_at IS NULL AND created_at >= datetime('now', '-24 hours') LIMIT 20`,
+    `SELECT DISTINCT workspace_id FROM finding WHERE delivered_at IS NULL AND to_text = 0 AND created_at >= datetime('now', '-24 hours') LIMIT 20`,
   ).all<{ workspace_id: string }>()
   for (const r of rows.results) await maybeAlert(env, r.workspace_id)
 }
 
-async function maybeAlert(env: Env, workspaceId: string) {
+/**
+ * A proactive alert: the one background finding that clears their bar, texted on its own. Findings are scored once
+ * by the decision model ("act on this within 7 days?") and the score is kept, so a finding is never re-asked about.
+ * The pick is claimed (to_text = 1) before the notice, so it can't be alerted twice; if the notice turn is held back
+ * it goes out after their next reply instead.
+ */
+export async function maybeAlert(env: Env, workspaceId: string, now = new Date()) {
   const ws = await getWorkspace(env.DB, workspaceId)
   if (!ws) return
   const pending = (
     await env.DB.prepare(
-      `SELECT f.kind, f.body, b.name, b.sells, b.buyer FROM finding f JOIN brand b ON b.id = f.brand_id
-       WHERE f.workspace_id = ? AND f.delivered_at IS NULL AND f.created_at >= datetime('now', '-24 hours')`,
+      `SELECT f.id, f.kind, f.body, f.score FROM finding f
+       WHERE f.workspace_id = ? AND f.delivered_at IS NULL AND f.to_text = 0 AND f.created_at >= datetime('now', '-24 hours') ORDER BY f.id`,
     )
       .bind(workspaceId)
-      .all<{ kind: string; body: string; name: string; sells: string; buyer: string }>()
+      .all<{ id: number; kind: string; body: string; score: number | null }>()
   ).results
   if (!pending.length) return
   const { recent } = await noticeStats(env.DB, workspaceId, 'alert')
-  const gate = mayInterrupt({ mode: ws.alerts, tz: ws.tz, now: new Date(), sentToday: recent, kinds: pending.map(p => p.kind) })
+  const gate = alertGate({ mode: ws.alerts, tz: ws.tz, now, sentToday: recent, pausedUntil: ws.paused_until })
   if (!gate.ok) return console.log('alert_held', workspaceId, gate.why)
-  // A decision model gets the last word on interrupting someone; without one, the rules above decide.
-  const b = pending[0]!
-  const edge = ws.profile.edge ? ` Their edge: ${ws.profile.edge}.` : ''
-  const p = await interruptProbability(env, `Brand: ${b.name}, sells ${b.sells} to ${b.buyer}.${edge}\n${pending.map(f => f.body).join('\n\n')}`)
-  console.log('interrupt', workspaceId, p)
-  if (p !== null && p < 0.55) return
-  const result = await notify(env, ws.agent_id, workspaceId, ALERT_NOTE)
-  await logNotice(env.DB, workspaceId, 'alert', result)
+  const fresh = pending.filter(p => p.score === null)
+  if (fresh.length) {
+    const brand = await env.DB.prepare('SELECT name, sells, buyer FROM brand WHERE workspace_id = ? ORDER BY id DESC LIMIT 1')
+      .bind(workspaceId)
+      .first<{ name: string; sells: string | null; buyer: string | null }>()
+    const p = ws.profile
+    const state = [`${brand?.name ?? 'The brand'} sells ${brand?.sells ?? 'unknown'} to ${brand?.buyer ?? 'unknown'}.`, p.icp && `Ideal customer: ${p.icp}.`, p.edge && `Their edge: ${p.edge}.`, p.loses_to && `They lose deals to: ${p.loses_to}.`]
+      .filter(Boolean)
+      .join(' ')
+    const scores = await decideEach(
+      env,
+      `Market intelligence for ${state}`,
+      `Does the ${brand?.name ?? 'brand'} team need to act on this finding within the next 7 days to win or keep buyers? Answer no for news that needs no move.`,
+      fresh.map(f => f.body.replace(/https?:\/\/\S+/g, '').trim()),
+    )
+    if (scores) {
+      for (const [k, f] of fresh.entries()) {
+        f.score = scores[k] ?? null
+        if (f.score !== null) await env.DB.prepare('UPDATE finding SET score = ? WHERE id = ?').bind(f.score, f.id).run()
+      }
+    }
+  }
+  const pick = pickAlert(pending, ws.alerts)
+  console.log('alert_pick', workspaceId, JSON.stringify(pending.map(p => [p.id, p.kind, p.score])), pick?.id ?? 'none')
+  if (!pick) return
+  const claimed = await env.DB.prepare('UPDATE finding SET to_text = 1 WHERE id = ? AND to_text = 0').bind(pick.id).run()
+  if (claimed.meta.changes !== 1) return
+  const result = await notify(env, ws.agent_id, workspaceId, `${ALERT_NOTE} ${pick.id}`)
+  await logNotice(env.DB, workspaceId, 'alert', `${pick.id} ${result}`)
   console.log('notice', workspaceId, result)
 }
 
-/** The card report, at 9am their time. */
+/** The report link, in their slot. */
 async function reports(env: Env) {
   const rows = await env.DB.prepare(
     `SELECT DISTINCT w.id FROM workspace w JOIN brand b ON b.workspace_id = w.id WHERE b.confirmed = 1 AND w.alerts != 'off' LIMIT 200`,
@@ -134,7 +161,7 @@ async function reports(env: Env) {
     const ws = await getWorkspace(env.DB, id)
     if (!ws) continue
     const { hoursSinceLast } = await noticeStats(env.DB, id, 'report', 24)
-    if (!reportDue({ mode: ws.alerts, tz: ws.tz, now: new Date(), hoursSinceLast })) continue
+    if (!reportDue({ mode: ws.alerts, schedule: ws.schedule, tz: ws.tz, now: new Date(), hoursSinceLast, pausedUntil: ws.paused_until })) continue
     const result = await notify(env, ws.agent_id, id, REPORT_NOTE)
     await logNotice(env.DB, id, 'report', result)
     console.log('report notice', id, result)

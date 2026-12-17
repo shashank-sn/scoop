@@ -44,7 +44,7 @@ function planFor(queries: { text: string; about: string }[], sources: Source[], 
 export async function runScan(
   env: Env,
   brand: Brand,
-  opts: { phase: Phase; first: boolean; skipSearch?: boolean },
+  opts: { phase: Phase; first: boolean; skipSearch?: boolean; asked?: boolean },
 ): Promise<ScanResult> {
   const db = env.DB
   const { phase, first } = opts
@@ -97,8 +97,8 @@ export async function runScan(
   lap(`wrote ${written.length}`)
   for (const w of written) {
     const row = await db
-      .prepare('INSERT OR IGNORE INTO finding (workspace_id, brand_id, key, kind, body, evidence) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
-      .bind(brand.workspace_id, brand.id, w.cluster.key, w.cluster.kind, w.body, JSON.stringify(w.cluster.evidence.map(e => e.id)))
+      .prepare('INSERT OR IGNORE INTO finding (workspace_id, brand_id, key, kind, body, evidence, to_text) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id')
+      .bind(brand.workspace_id, brand.id, w.cluster.key, w.cluster.kind, w.body, JSON.stringify(w.cluster.evidence.map(e => e.id)), opts.asked ? 1 : 0)
       .first<{ id: number }>()
     if (row) state.findings.push({ id: row.id, body: w.body, kind: w.cluster.kind })
   }

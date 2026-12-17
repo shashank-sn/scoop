@@ -1,7 +1,7 @@
 // Pure reply guards with no imports, so unit tests load them directly.
 
 // Words Scoop tells them to text ("say \"less\" anytime") are fine in quotes.
-const COMMANDS = new Set(['less', 'more', 'report', 'recap', 'weekly', 'daily', 'urgent', 'only urgent stuff', 'start over', 'new', 'reset', 'proof', 'why', '1', 'go', 'just start', 'stop', 'pause', 'what s new', "what's new", 'vibe check'])
+const COMMANDS = new Set(['less', 'more', 'report', 'recap', 'weekly', 'daily', 'urgent', 'only urgent stuff', 'start over', 'new', 'reset', 'proof', 'why', '1', 'go', 'just start', 'stop', 'pause', 'resume', 'what s new', "what's new", 'vibe check'])
 const QUOTED = /["\u201c]([^"\u201c\u201d\n]{1,80})["\u201d]/g
 const norm = (t: string) => t.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim()
 

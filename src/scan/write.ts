@@ -46,7 +46,7 @@ export async function writeFindings(env: Env, brand: Brand, clusters: Cluster[],
     negative: c.negative,
     who: c.voices,
     repeated_authors: c.seeding,
-    evidence: c.evidence.map(m => ({ title: m.title, source: hostOf(m.url), sentiment: m.sentiment, intent: m.intent })),
+    evidence: c.evidence.map((m, n) => ({ n, title: m.title, source: hostOf(m.url), sentiment: m.sentiment, intent: m.intent })),
     ...(c.kind.startsWith('ai_') ? { note: 'mentions = number of AI answers checked; say how many of them name whom, e.g. "named in 4 of 6 answers"' } : {}),
   }))
   const profile = (await getWorkspace(env.DB, brand.workspace_id).catch(() => null))?.profile ?? {}
@@ -57,7 +57,7 @@ export async function writeFindings(env: Env, brand: Brand, clusters: Cluster[],
   ]
     .filter(Boolean)
     .join(' ')
-  const ask = (role: 'tag' | 'write', timeoutMs?: number) => json<{ i: number; what: string; why: string; do: string }[]>(
+  const ask = (role: 'tag' | 'write', timeoutMs?: number) => json<{ i: number; what: string; why: string; do: string; proof?: number }[]>(
     env,
     role,
     `You write findings for the team that runs ${brand.name}, which sells ${brand.sells ?? 'unknown'} to ${brand.buyer ?? 'unknown'}.
@@ -71,8 +71,10 @@ For each item write three short lines a founder reads on a phone:
 - what: what happened, in plain words, with the number of mentions. Under 90 characters.
 - why: why it matters to their buyer specifically. Under 90 characters.
 - do: one concrete action this week, starting with a verb. Under 90 characters.
+- proof: the n of the one evidence item that best shows what "what" says. The founder sees only that link, so
+  "what" must describe something that item shows; a post about a different product or topic is not proof.
 Use only the evidence given. If repeated_authors is not empty, say in "what" that it may be seeded, as an inference.
-Write in lowercase, plain and direct, no hype, no hashtags. Return [{i, what, why, do}].`,
+Write in lowercase, plain and direct, no hype, no hashtags. Return [{i, what, why, do, proof}].`,
     JSON.stringify(input),
     { timeoutMs },
   ).catch(() => null)
@@ -86,11 +88,27 @@ Write in lowercase, plain and direct, no hype, no hashtags. Return [{i, what, wh
     .filter(o => clusters[o.i] && o.what && o.why && o.do)
     .map(o => {
       const c = clusters[o.i]!
-      // Each finding links its own proof, not one already shown above it.
-      const link = c.evidence.find(e => !used.has(e.url))?.url ?? c.evidence[0]?.url ?? ''
+      const link = pickProof(o.what, c.evidence, o.proof, used)
       used.add(link)
       return { cluster: c, body: `${EMOJI[c.kind]} ${o.what}\nwhy: ${o.why}\ndo: ${o.do}\n${link}`.trim() }
     })
+}
+
+const words = (t: string) => new Set((t.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).filter(w => !STOP.has(w)))
+const STOP = new Set(['the', 'and', 'for', 'with', 'about', 'from', 'this', 'that', 'are', 'how', 'what', 'your', 'you', 'mentions', 'reddit'])
+
+/**
+ * The one link a finding carries: the evidence the writer named as proof, if it exists and isn't already linked
+ * above; otherwise the unused item whose title shares the most words with "what". Pure, so it is unit tested.
+ */
+export function pickProof(what: string, evidence: { url: string; title: string }[], proof: number | undefined, used: Set<string>): string {
+  const named = Number.isInteger(proof) ? evidence[proof!] : undefined
+  if (named && !used.has(named.url)) return named.url
+  const w = words(what)
+  const overlap = (title: string) => [...words(title)].filter(x => w.has(x)).length
+  const fresh = evidence.filter(e => !used.has(e.url))
+  const best = [...fresh].sort((a, b) => overlap(b.title) - overlap(a.title))[0]
+  return best?.url ?? named?.url ?? evidence[0]?.url ?? ''
 }
 
 export function hostOf(url: string) {

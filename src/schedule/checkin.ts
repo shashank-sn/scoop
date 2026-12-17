@@ -1,7 +1,7 @@
 import { getBrand, getWorkspace, logNotice, type Brand } from '../lib/db'
 import type { Env, Job } from '../env'
 import { notify } from '../keiki/notify'
-import { DAILY_CAP, isQuiet, type AlertMode } from './volume'
+import { alertGate } from './volume'
 
 // The check-in. When Scoop asks an onboarding question and they go quiet, Scoop texts once, a few minutes
 // later, offering to start the research with what it already knows. A yes starts the first scan.
@@ -44,15 +44,6 @@ export async function scheduleCheckin(env: Env, workspaceId: string, now = Date.
   return true
 }
 
-/** Whether a check-in may go out now: their volume mode allows texting first, not quiet hours, under the cap. */
-export function checkinGate(o: { mode: string; tz: string; now: Date; sentToday: number }) {
-  const cap = DAILY_CAP[o.mode as AlertMode] ?? 0
-  if (!cap) return { ok: false, why: 'mode_never_texts_first' }
-  if (isQuiet(o.tz, o.now)) return { ok: false, why: 'quiet_hours' }
-  if (o.sentToday >= cap) return { ok: false, why: 'daily_cap' }
-  return { ok: true, why: 'ok' }
-}
-
 /** The delayed job. Does nothing if they replied, onboarding finished, or a nudge already went out. */
 export async function checkinJob(env: Env, job: Extract<Job, { type: 'checkin' }>, now = new Date()) {
   const { workspaceId, token } = job
@@ -65,7 +56,7 @@ export async function checkinJob(env: Env, job: Extract<Job, { type: 'checkin' }
   )
     .bind(workspaceId)
     .first<{ n: number }>()
-  const gate = checkinGate({ mode: ws.alerts, tz: ws.tz, now, sentToday: sent?.n ?? 0 })
+  const gate = alertGate({ mode: ws.alerts, tz: ws.tz, now, sentToday: sent?.n ?? 0, pausedUntil: ws.paused_until })
   if (!gate.ok) {
     await logNotice(env.DB, workspaceId, 'checkin', `held:${gate.why}`)
     return console.log('checkin_held', workspaceId, gate.why)
