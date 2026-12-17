@@ -16,6 +16,7 @@ import { ALERT_NOTE, REPORT_NOTE } from '../schedule/jobs'
 import { buildReport, sendReport } from '../report/report'
 import { cancelCheckin, CHECKIN_CONTEXT, CHECKIN_NOTE, checkinOpen, nudgeText, scheduleCheckin } from '../schedule/checkin'
 import { finalTapback, THINKING } from './tapback'
+import { parseReportAsk, QUIET_FROM, QUIET_TO, reportHour, scheduleLabel } from '../schedule/volume'
 
 // One Keiki turn. Order of bubbles: the model's reply (shaped into short texts, src/chat/shape.ts), then a
 // finding that is due (from a scan in this turn, or an alert held back), each as its own bubble so a tapback or
@@ -120,7 +121,19 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
     const lastSaid = [...turn.history].reverse().find(h => h.role === 'assistant')?.content ?? ''
     // The plan question stays open for their next few texts (findings may land in between), never longer.
     const recentSaid = turn.history.filter(h => h.role === 'assistant').slice(-4).map(h => String(h.content))
-    if (ws?.schedule.status === 'asked' && recentSaid.some(t => t.includes(PLAN_MARK))) context.push(PLAN_CONTEXT)
+    const planOpen = ws?.schedule.status === 'asked' && recentSaid.some(t => t.includes(PLAN_MARK))
+    // A report day/time (or a no) in their text is saved here, so the reply can't confirm a slot that wasn't saved.
+    const reportAsk = ws ? parseReportAsk(userText, planOpen) : null
+    if (reportAsk) {
+      const hour = reportAsk.hour === null ? null : reportHour(reportAsk.hour)
+      await setSchedule(db, workspaceId, { status: reportAsk.weekly ? 'on' : 'off', day: reportAsk.day, hour })
+      const when = scheduleLabel({ day: reportAsk.day ?? ws!.schedule.day, hour: hour ?? ws!.schedule.hour })
+      context.push(
+        reportAsk.weekly
+          ? `Already saved: the weekly report now lands ${when} their time.${hour !== null && hour !== reportAsk.hour ? ` You don't text between ${QUIET_FROM}:00 and ${QUIET_TO}:00, so it moved there; say so.` : ''} Confirm it in one short line with exactly that day and time, and don't call set_report_schedule.`
+          : 'Already saved: no weekly report. Confirm in one short line; they can text "report" anytime. Don\'t call set_report_schedule.',
+      )
+    } else if (planOpen) context.push(PLAN_CONTEXT)
     if (!brand?.confirmed) {
       const gaps = onboardingGaps({ brand, profile })
       context.push(

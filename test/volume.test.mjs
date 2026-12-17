@@ -1,7 +1,7 @@
 // Unit tests for alert volume: quiet hours, daily caps, pause, which finding alerts, report slot. Run: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { alertGate, guessTz, isQuiet, localTime, pickAlert, reportDue, reportHour, scheduleLabel } from '../src/schedule/volume.ts'
+import { alertGate, guessTz, isQuiet, localTime, parseReportAsk, pickAlert, reportDue, reportHour, scheduleLabel } from '../src/schedule/volume.ts'
 
 // 2026-12-14 is a Monday. 03:30 UTC = 09:00 IST.
 const mondayMorningIST = new Date('2026-12-14T03:30:00Z')
@@ -80,4 +80,18 @@ test('report hours stay outside quiet hours, and read like a person would say th
   assert.equal(scheduleLabel({ day: 1, hour: 9 }), 'monday 9am')
   assert.equal(scheduleLabel({ day: 5, hour: 16 }), 'friday 4pm')
   assert.equal(scheduleLabel({ day: 0, hour: 12 }), 'sunday 12pm')
+})
+
+test('a report day and time in their text is read by code, not left to the model', () => {
+  assert.deepEqual(parseReportAsk('cool, also fridays 4pm for the reports please'), { weekly: true, day: 5, hour: 16 })
+  assert.deepEqual(parseReportAsk('move my report to 10:30'), { weekly: true, day: null, hour: 10 })
+  assert.deepEqual(parseReportAsk('weekly report on tuesdays'), { weekly: true, day: 2, hour: null })
+  assert.deepEqual(parseReportAsk('report at noon on wed'), { weekly: true, day: 3, hour: 12 })
+  assert.deepEqual(parseReportAsk('12am report sunday'), { weekly: true, day: 0, hour: 0 })
+  assert.deepEqual(parseReportAsk('no weekly report thanks'), { weekly: false, day: null, hour: null })
+  assert.deepEqual(parseReportAsk('turn the reports off'), { weekly: false, day: null, hour: null })
+  assert.deepEqual(parseReportAsk('thursday 9am works'), null) // no "report" and no open plan question
+  assert.deepEqual(parseReportAsk('thursday 9am works', true), { weekly: true, day: 4, hour: 9 })
+  assert.equal(parseReportAsk('what about the weekly report?'), null)
+  assert.equal(parseReportAsk('send me the report'), null)
 })

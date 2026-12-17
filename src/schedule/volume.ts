@@ -111,6 +111,31 @@ export function scheduleLabel(s: Pick<ReportSchedule, 'day' | 'hour'>) {
   return `${DAY_NAMES[s.day] ?? 'monday'} ${h}${s.hour < 12 ? 'am' : 'pm'}`
 }
 
+const DAY_RE = /\b(sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day)?s?\b/
+const TIME_RE = /\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(\d{1,2}):(\d{2})\b|\b(noon)\b/
+const OFF_RE = /\b(no|stop|skip|cancel|kill|turn off|don'?t (?:send|want))\b[^.?!]*\breports?\b|\breports?\b[^.?!]*\boff\b/
+
+/**
+ * A weekly report answer read straight from their text, so a "fridays 4pm for the reports" is saved by code
+ * even when the model only says "done". Needs the word report (or the plan question open) plus a day, a time
+ * or a clear no. null when the text isn't about the report slot. hour is 24h local, before the quiet-hours clamp.
+ */
+export function parseReportAsk(text: string, planOpen = false): { weekly: boolean; day: number | null; hour: number | null } | null {
+  const t = text.toLowerCase()
+  if (!/\breports?\b/.test(t) && !planOpen) return null
+  if (/\breports?\b/.test(t) && OFF_RE.test(t)) return { weekly: false, day: null, hour: null }
+  const d = DAY_RE.exec(t)
+  const day = d ? DAY_NAMES.findIndex(n => n.startsWith(d[1].slice(0, 3))) : -1
+  const m = TIME_RE.exec(t)
+  let hour: number | null = null
+  if (m?.[6]) hour = 12
+  else if (m?.[3]) hour = (Number(m[1]) % 12) + (m[3] === 'pm' ? 12 : 0)
+  else if (m?.[4] && Number(m[4]) < 24) hour = Number(m[4])
+  if (hour !== null && hour > 23) hour = null
+  if (day < 0 && hour === null) return null
+  return { weekly: true, day: day < 0 ? null : day, hour }
+}
+
 /**
  * Whether the report is due now, once per slot. daily mode: every day at their hour. Otherwise weekly at their
  * day and hour, unless they said no (status off). Never when alerts are off or paused.
