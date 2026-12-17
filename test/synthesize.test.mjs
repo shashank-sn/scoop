@@ -43,7 +43,7 @@ test('acceptDraft drops steps that point at no finding, dupes, and caps at 3', (
   assert.deepEqual(acceptDraft(null, findings), { bottomLine: '', play: [] })
 })
 
-test('page shows bottom line, priority pill, play with source, and model credit', () => {
+test('page shows bottom line, priority pill, play with source, and a plain footer', () => {
   const d = sample()
   d.findings[0].priority = 'act'
   d.bottomLine = 'SendGrid users are shopping. Publish a migration guide this week.'
@@ -53,7 +53,8 @@ test('page shows bottom line, priority pill, play with source, and model credit'
   assert.match(html, /class="bottom"/)
   assert.match(html, /Act this week/)
   assert.match(html, /Post a migration guide in r\/webdev/)
-  assert.match(html, /jev-1\.13/)
+  assert.match(html, /<footer>.*Made by Scoop!<\/span><\/footer>/)
+  assert.doesNotMatch(html, /jev-1\.13|glm-5\.3/)
   assert.doesNotMatch(html, /<script/i)
 })
 
