@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="brand/readme/banner.svg" alt="Scoop: a market intelligence analyst you text on iMessage. Decisions, not mentions." width="100%">
+  <img src="brand/readme/banner.svg" alt="Scoop: a market intelligence analyst you text on iMessage." width="100%">
 </p>
 
 Scoop gets to know your company the way a person would on a first call. Then it watches how real people, the press and AI answer engines talk about you and your rivals, and texts you only when something needs a decision.
@@ -68,10 +68,6 @@ https://www.reddit.com/r/email/comments/1yhmm7t/mailgun_alternative_for_specific
 4. **Detection.** Plain code compares the last 48 hours with the 30 days before. It finds leaks, openings, buyer demand, rival spikes, sentiment drops and shifts in AI answers. Only real people count as unhappy customers or fans, never vendors or press. When the same accounts keep recommending something, Scoop flags it as "may be seeded" and labels that as an inference.
 5. **Writing.** A model turns each cluster into what happened, why it matters to your buyer and what to do. It uses only the evidence and what you told Scoop about your edge. The code adds the link.
 6. **Delivery.** Findings arrive in the reply, or later through Keiki notices when Scoop texts first. Quiet hours, daily caps and a decision model gate every text you didn't ask for. The weekly report is built from stored numbers, never by the model.
-
-## A note on X
-
-The organizers asked builders to avoid X scraping. Scoop's X source goes through Monid's X endpoints, which are scrapers, and it's on in this demo by choice. It's one source of several, and the product doesn't depend on it. To turn it off, set `SCOOP_SOURCES=reddit,news,web` on the Worker.
 
 ## Business use cases
 
