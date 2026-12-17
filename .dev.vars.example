@@ -17,5 +17,15 @@ KEIKI_SIGNING_SECRET=
 KEIKI_API_KEY=
 # Monid key for reddit, news and web search.
 MONID_API_KEY=
-# Optional. Sources to scan, default reddit,news,web,x. See README "X".
+# Optional. Sources to scan, default reddit,news,web,x. Set reddit,news,web to turn X off (src/scan/monid.ts).
 SCOOP_SOURCES=
+
+# Rarely needed. Uncomment to change.
+# Public origin for report links when a turn didn't come over HTTP.
+# SCOOP_PUBLIC_URL=https://scoop.example.workers.dev
+# Seconds before the onboarding check-in (default 210).
+# SCOOP_CHECKIN_SECONDS=
+# on: offer the model Keiki's native polls (they don't render on the shared line).
+# SCOOP_POLLS=
+# Keiki API origin (default https://onkeiki.com).
+# KEIKI_API_BASE=

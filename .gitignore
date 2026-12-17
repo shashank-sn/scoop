@@ -1,7 +1,15 @@
+# Secrets: only the example file is committed.
 .env*
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
+
+# Dependencies and build output
 node_modules/
 .wrangler/
 dist/
+
+# Local tooling
+.claude/settings.local.json
+.DS_Store
+*.log

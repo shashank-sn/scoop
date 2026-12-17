@@ -2,17 +2,33 @@
   "name": "scoop",
   "version": "0.1.0",
   "private": true,
-  "description": "Scoop: a market intelligence agent in iMessage, on Keiki and Cloudflare Workers.",
+  "description": "A market intelligence analyst you text on iMessage. Runs on Keiki, Monid and Cloudflare Workers.",
+  "keywords": [
+    "imessage",
+    "market-intelligence",
+    "brand-monitoring",
+    "competitive-intelligence",
+    "cloudflare-workers",
+    "keiki",
+    "monid"
+  ],
+  "homepage": "https://github.com/shashank-sn/scoop#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shashank-sn/scoop.git"
+  },
   "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "build": "wrangler deploy --dry-run --outdir dist",
-    "db:migrate:local": "wrangler d1 migrations apply scoop --local",
+    "check": "npm run typecheck && npm test && npm run deadcode && npm run assets -- --check",
     "typecheck": "tsc --noEmit",
-    "deadcode": "knip",
     "test": "node --import ./test/register.mjs --test test/*.test.mjs",
+    "deadcode": "knip",
+    "assets": "node scripts/embed-assets.mjs",
+    "db:migrate:local": "wrangler d1 migrations apply scoop --local",
     "test:loop": "node test/loop.e2e.mjs",
     "test:demo": "node test/demo.e2e.mjs"
   },
