@@ -1,7 +1,7 @@
 import { aeoClusters, runAeo } from './aeo'
-import { addUsage, dislikedKinds, getQueries, mentionsSince, untagged, type Brand } from './db'
+import { addUsage, dislikedKinds, getQueries, mentionsSince, sqliteMs, untagged, type Brand } from '../lib/db'
 import { detect, titleKey, type Cluster } from './detect'
-import type { Env } from './env'
+import type { Env } from '../env'
 import { enabledSources, search, type Fresh, type RawMention, type Source } from './monid'
 import { tagMentions } from './tag'
 import { writeFindings } from './write'
@@ -44,7 +44,7 @@ function planFor(queries: { text: string; about: string }[], sources: Source[], 
 export async function runScan(
   env: Env,
   brand: Brand,
-  opts: { phase: Phase; first: boolean; maxFindings?: number; skipSearch?: boolean },
+  opts: { phase: Phase; first: boolean; skipSearch?: boolean },
 ): Promise<ScanResult> {
   const db = env.DB
   const { phase, first } = opts
@@ -62,32 +62,23 @@ export async function runScan(
     lap(`asked ai engines: ${r?.answers ?? 0} answers`)
     return { newMentions: 0, tagged: 0, findings: [], costUsd: r?.costUsd ?? 0, errors: [] }
   }
-  const aiQuestions: string[] = []
-  const want = opts.maxFindings ?? (phase === 'fast' ? 1 : first ? 2 : 2)
+  const want = phase === 'fast' ? 1 : 2
 
   const state = { costUsd: 0, calls: 0, errors: [] as string[], newMentions: 0, tagged: 0, findings: [] as Finding[] }
   const found: Found[] = []
   const timeoutMs = phase === 'rest' ? 30_000 : 12_000
-  const [, ai] = await Promise.all([
-    pool(steps, 10, async step => {
-      try {
-        const r = await search(env, step.source, step.q, fresh, timeoutMs)
-        state.costUsd += r.costUsd
-        state.calls += r.calls
-        state.errors.push(...r.errors)
-        found.push(...r.mentions.map(m => ({ ...m, about: step.about })))
-      } catch (error) {
-        state.errors.push(`${step.source}:${error instanceof Error ? error.name : 'error'}`)
-      }
-    }),
-    aiQuestions.length
-      ? runAeo(env, brand, aiQuestions, 35_000).then(
-          r => ((state.costUsd += r.costUsd), (state.calls += r.calls), r),
-          () => null,
-        )
-      : Promise.resolve(null),
-  ])
-  lap(`searched ${steps.length}${aiQuestions.length ? ' + ai' : ''}`)
+  await pool(steps, 10, async step => {
+    try {
+      const r = await search(env, step.source, step.q, fresh, timeoutMs)
+      state.costUsd += r.costUsd
+      state.calls += r.calls
+      state.errors.push(...r.errors)
+      found.push(...r.mentions.map(m => ({ ...m, about: step.about })))
+    } catch (error) {
+      state.errors.push(`${step.source}:${error instanceof Error ? error.name : 'error'}`)
+    }
+  })
+  lap(`searched ${steps.length}`)
   state.newMentions += await store(db, brand, found)
   state.tagged += await tagMentions(env, db, brand, await untagged(db, brand.id, 100))
   lap(`tagged ${state.tagged}`)
@@ -98,8 +89,8 @@ export async function runScan(
 
   const disliked = await dislikedKinds(db, brand.workspace_id)
   const mentions = (await mentionsSince(db, brand.id, new Date(Date.now() - 60 * 86_400_000).toISOString())).filter(m => m.tagged)
-  const aiFresh = phase === 'rest' && !!brand.last_ai_at && Date.now() - Date.parse(`${brand.last_ai_at.replace(' ', 'T')}Z`) < 3 * 3_600_000
-  const extra: Cluster[] = aiFresh || ai?.answers ? await aeoClusters(db, brand) : []
+  const aiFresh = phase === 'rest' && !!brand.last_ai_at && Date.now() - sqliteMs(brand.last_ai_at) < 3 * 3_600_000
+  const extra: Cluster[] = aiFresh ? await aeoClusters(db, brand) : []
   let clusters = [...extra, ...detect(mentions, { now: new Date(), mode: first ? 'snapshot' : 'shift', disliked })].sort((a, b) => b.score - a.score)
   clusters = await unseen(db, brand.id, clusters)
   const written = await writeFindings(env, brand, clusters.slice(0, want), { fast: phase === 'fast' })
@@ -120,7 +111,7 @@ export async function runScan(
   return state
 }
 
-async function store(db: D1Database, brand: Brand, found: (RawMention & { about: string })[]) {
+async function store(db: D1Database, brand: Brand, found: Found[]) {
   let added = 0
   for (let i = 0; i < found.length; i += 50) {
     const results = await db.batch(

@@ -1,4 +1,4 @@
-import type { Env } from './env'
+import type { Env } from '../env'
 
 // Starts a Keiki turn in an existing conversation so queued findings can be delivered without the
 // user texting first (https://onkeiki.com/docs/external-harness.md, "Proactive turns"). The turn

@@ -1,18 +1,18 @@
 import { completeWithRetry, createTurnClient, keikiMessagesPrompt, type KeikiTurn } from '@onkeiki/channels'
 import { generateText, type ModelMessage, type StepResult } from 'ai'
-import { contactCardSent, ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace } from './db'
+import { contactCardSent, ensureWorkspace, findingByMessage, getBrand, getWorkspace, logNotice, markDelivered, pendingFindings, pendingSince, phaseDone, resetWorkspace } from '../lib/db'
 import { polish } from './polish'
 import { unquoteInvented } from './guards'
-import type { Env } from './env'
-import { chatModel, modelIds, withFallback } from './model'
+import type { Env } from '../env'
+import { chatModel, modelIds, withFallback } from '../lib/model'
 import { prefetchSite, siteContext } from './onboard'
 import { instructions } from './persona'
-import { channelTools, KeikiMcp } from './mcp'
-import { Outbox, toBubbles } from './send'
+import { channelTools, KeikiMcp } from '../keiki/mcp'
+import { Outbox, toBubbles } from '../keiki/send'
 import { onboardingGaps, scoopTools, type TurnState } from './tools'
-import { REPORT_NOTE } from './cron'
-import { buildReport, sendReport } from './report'
-import { cancelCheckin, CHECKIN_CONTEXT, CHECKIN_NOTE, checkinOpen, nudgeText, scheduleCheckin } from './checkin'
+import { REPORT_NOTE } from '../schedule/jobs'
+import { buildReport, sendReport } from '../report/report'
+import { cancelCheckin, CHECKIN_CONTEXT, CHECKIN_NOTE, checkinOpen, nudgeText, scheduleCheckin } from '../schedule/checkin'
 import { finalTapback, THINKING } from './tapback'
 
 // One Keiki turn. Order of bubbles: the model's reply, then any findings (from a scan in this turn,
@@ -341,7 +341,6 @@ function similar(a: string, b: string) {
   return shared / Math.min(wa.size, wb.size) > 0.6
 }
 
-/** One debug row per turn: how many bubbles, and whether Keiki held them or delivered them. */
 /** Channel tools Keiki offered this turn that matter for rich UI, so line support can be read from D1. */
 const RICH = /widget|card|question|contact|location|pay|presentation/i
 async function logCaps(db: D1Database, workspaceId: string, turn: KeikiTurn, mcp: KeikiMcp) {
@@ -377,6 +376,7 @@ async function sendContactCard(db: D1Database, workspaceId: string, out: Outbox,
   }
 }
 
+/** One debug row per turn: how many bubbles, and whether Keiki held them or delivered them. */
 async function logSends(db: D1Database, workspaceId: string, turn: KeikiTurn, out: Outbox) {
   if (!out.results.length && !out.reactions.length) return
   const held = out.results.filter(r => r.held).length

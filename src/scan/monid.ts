@@ -1,4 +1,4 @@
-import type { Env } from './env'
+import type { Env } from '../env'
 
 // Source adapters on Monid (SCOPE.md section 10). Each one searches and normalizes to RawMention.
 // Prices are Monid's list prices read on 2026-12-16; the real cost is whatever Monid bills.

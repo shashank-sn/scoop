@@ -78,3 +78,49 @@ https://www.reddit.com/r/email/comments/1yhmm7t/mailgun_alternative_for_specific
 - **Launches and announcements.** Watch how your launch, a rival's launch or a news story lands with real people, not just the press.
 - **Brand reputation.** Sentiment, themes and share of voice against named rivals, in a weekly card report.
 - **Agencies and consultants.** A quiet analyst for each client that texts only when that client needs to make a call.
+
+## Run it yourself
+
+You need Node 22.19 or later, a [Keiki](https://onkeiki.com) agent in external harness mode, an [OpenCode](https://opencode.ai) key and a [Monid](https://monid.ai) key.
+
+1. Install: `npm ci`.
+2. Configure: `cp .dev.vars.example .dev.vars`, then fill in `OPENCODE_API_KEY`, `SCOOP_MODEL`, `MONID_API_KEY` and `KEIKI_SIGNING_SECRET`. The example file explains every variable.
+3. Create the local database: `npm run db:migrate:local`.
+4. Start the Worker: `npm run dev`. Keiki sends each turn to `POST /keiki/turn`.
+
+To deploy your own copy, create a D1 database named `scoop` and a queue named `scoop-jobs`, put your database id in `wrangler.jsonc`, apply the schema with `npx wrangler d1 migrations apply scoop --remote`, set each secret with `npx wrangler secret put <NAME>`, then run `npm run deploy`.
+
+| script | what it does |
+|---|---|
+| `npm run check` | typecheck, unit tests, dead-code check (knip), and a check that `src/assets` matches `brand/` |
+| `npm test` | unit tests only, no network |
+| `npm run test:loop` | one signed turn against `wrangler dev`, with a real model call |
+| `npm run test:demo` | the whole demo conversation against `wrangler dev`, with real model and Monid calls (a few cents) |
+| `npm run build` | bundles the Worker into `dist/` without deploying |
+| `npm run assets` | regenerates `src/assets/*.ts` from the preview image and font in `brand/` |
+
+## Repo layout
+
+```
+src/
+  index.ts      routes (/keiki/turn, /r/<id>, /og.png) and the queue job dispatch
+  env.ts        Worker bindings and queue job types
+  chat/         one iMessage turn: persona, the model's tools, onboarding, reply guards, tapbacks
+  keiki/        the signed webhook, the turn API outbox, Keiki's MCP channel tools, proactive notices
+  scan/         Monid sources, tagging, detection, finding write-ups, AI answer engines
+  schedule/     the self-ticking queue chain, background jobs, the onboarding check-in, volume rules
+  report/       report numbers, the decision-model synthesis, the report page, perception stats
+  lib/          D1 queries, model routing and fallback, the JSON model call
+  assets/       the preview image and font as base64 (generated, don't edit)
+migrations/     D1 schema, applied in order
+test/           unit tests (*.test.mjs) and end-to-end runs (*.e2e.mjs)
+scripts/        repo tooling
+brand/          logo, fonts, the preview image source and the README art (with the scripts that draw it)
+docs/           a recorded demo conversation
+```
+
+[SCOPE.md](SCOPE.md) is the original plan: the problem, the competitors, pricing and the architecture. [docs/demo-transcript.txt](docs/demo-transcript.txt) is a full onboarding conversation from the end-to-end test.
+
+## License
+
+[MIT](LICENSE). The Allo font in `brand/fonts` is under the [SIL Open Font License](brand/fonts/OFL.txt).

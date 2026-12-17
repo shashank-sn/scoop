@@ -1,5 +1,5 @@
-import { guessTz } from './volume'
-import type { TaggedMention } from './detect'
+import { guessTz } from '../schedule/volume'
+import type { TaggedMention } from '../scan/detect'
 
 export type Brand = {
   id: number
@@ -224,6 +224,9 @@ function isoish(s: string) {
   // D1 datetime('now') has no T or Z
   return /T/.test(s) ? s : `${s.replace(' ', 'T')}Z`
 }
+
+/** Epoch ms of a D1 datetime('now') value ("2026-12-16 08:01:05", UTC). */
+export const sqliteMs = (s: string) => Date.parse(isoish(s))
 
 /** Forgets everything about a workspace's business (start over, or a new Keiki conversation). True if there was anything. */
 export async function resetWorkspace(db: D1Database, id: string) {

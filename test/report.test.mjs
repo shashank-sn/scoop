@@ -1,8 +1,8 @@
 // Unit tests for the report link: the snapshot numbers, the text that carries the link, and the page. Run: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { composeReport, reportId, summaryLines } from '../src/report.ts'
-import { renderReport } from '../src/page.ts'
+import { composeReport, reportId, summaryLines } from '../src/report/report.ts'
+import { renderReport } from '../src/report/page.ts'
 
 const now = new Date('2026-12-16T12:00:00Z')
 export const sample = () => {

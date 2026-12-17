@@ -1,13 +1,13 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import { getBrand, getWorkspace, remember, resetWorkspace, saveBrand, saveProfile, setAlerts, setTz, type Brand } from './db'
-import type { Env } from './env'
-import { ENGINE_LABEL } from './aeo'
+import { getBrand, getWorkspace, remember, resetWorkspace, saveBrand, saveProfile, setAlerts, setTz, type Brand } from '../lib/db'
+import type { Env } from '../env'
+import { ENGINE_LABEL, engineLabel } from '../scan/aeo'
 import { onboardingTools } from './onboard'
-import { perception, searchMentions } from './perceive'
-import { startScan, warmScan } from './cron'
+import { perception, searchMentions } from '../report/perceive'
+import { startScan, warmScan } from '../schedule/jobs'
 import type { Mood } from './tapback'
-import { ALERT_MODES, DAILY_CAP, QUIET_FROM, QUIET_TO, validTz } from './volume'
+import { ALERT_MODES, DAILY_CAP, QUIET_FROM, QUIET_TO, validTz } from '../schedule/volume'
 
 // The tools Scoop's chat model can call. Findings a scan produces are not written by the chat model:
 // they are queued on `brief` and sent as their own bubbles after the reply, with their links.
@@ -24,7 +24,7 @@ export type TurnState = {
   scan?: { brandId: number; since: string }
   /** True once a report went out in this turn: it speaks for itself, so the model's text is dropped. */
   reported?: boolean
-  /** The model's read of their message's mood, for the tapback (src/tapback.ts). */
+  /** The model's read of their message's mood, for the tapback (src/chat/tapback.ts). */
   mood?: Mood | null
 }
 
@@ -88,7 +88,7 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
             const saved = await saveBrand(env.DB, workspaceId, { ...input, brandTerms: input.brand_terms, buyerProblems: input.buyer_problems })
             if (!before || before.name !== saved.name) await warmScan(env, saved.id)
             return {
-              saved: !!saved,
+              saved: true,
               scanned: false,
               note: `Saved as a draft. You don't know them well enough to start watching yet. Still missing: ${gaps.join('; ')}. Ask about the first one, one casual question. If they want to skip, call again with start_now=true.`,
             }
@@ -142,7 +142,7 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
         if (!rows.results.length) return 'No AI answer check yet. scan_now runs one.'
         const latest = rows.results[0]!.run_at.slice(0, 13)
         const run = rows.results.filter(r => r.run_at.slice(0, 13) === latest)
-        const checked = [...new Set(run.map(r => ENGINE_LABEL[r.engine as keyof typeof ENGINE_LABEL] ?? r.engine))]
+        const checked = [...new Set(run.map(r => engineLabel(r.engine)))]
         const missing = Object.values(ENGINE_LABEL).filter(e => !checked.includes(e))
         return {
           engines_answered_in_latest_check: checked,
@@ -152,7 +152,7 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
             : 'All three engines answered.',
           checked_at_utc: run[0]!.run_at,
           answers: run.map(r => ({
-            engine: ENGINE_LABEL[r.engine as keyof typeof ENGINE_LABEL] ?? r.engine,
+            engine: engineLabel(r.engine),
             question: r.question,
             named_in_order: JSON.parse(r.named),
             other_brands_named: JSON.parse(r.others),

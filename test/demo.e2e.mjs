@@ -4,7 +4,7 @@
 //
 //   OPENCODE_API_KEY=... MONID_API_KEY=... SCOOP_MODEL=glm-5.3-flash npm run test:demo
 import { execFileSync, spawn } from 'node:child_process'
-import { unquoteInvented } from '../src/guards.ts'
+import { unquoteInvented } from '../src/chat/guards.ts'
 import { createHmac, randomBytes } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'

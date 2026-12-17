@@ -1,7 +1,7 @@
-import type { Profile } from './db'
-import type { Env } from './env'
-import { json } from './llm'
-import { decideEach, decideModelId, modelIds } from './model'
+import type { Profile } from '../lib/db'
+import type { Env } from '../env'
+import { json } from '../lib/llm'
+import { decideEach, decideModelId, modelIds } from '../lib/model'
 import type { ReportData } from './report'
 
 // The report's judgement layer. Code counts; models decide and write:

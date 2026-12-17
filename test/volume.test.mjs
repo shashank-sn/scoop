@@ -1,7 +1,7 @@
 // Unit tests for alert volume: quiet hours, daily caps, which kinds interrupt, report timing. Run: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { guessTz, isQuiet, localTime, mayInterrupt, reportDue } from '../src/volume.ts'
+import { guessTz, isQuiet, localTime, mayInterrupt, reportDue } from '../src/schedule/volume.ts'
 
 // 2026-12-14 is a Monday. 03:30 UTC = 09:00 IST.
 const mondayMorningIST = new Date('2026-12-14T03:30:00Z')

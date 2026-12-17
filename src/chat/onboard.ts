@@ -1,7 +1,7 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import type { Env } from './env'
-import { search } from './monid'
+import type { Env } from '../env'
+import { search } from '../scan/monid'
 import { normalizeUrl, readSite, type SiteRead } from './site'
 
 // Onboarding: the first reply must already hold the guess (what they sell, who buys it),

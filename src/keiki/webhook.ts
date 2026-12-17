@@ -1,8 +1,8 @@
 import { KeikiSignatureError, verifyKeikiRequest } from '@onkeiki/channels'
 import type { Context } from 'hono'
-import type { Env } from './env'
-import { ensureTick } from './tick'
-import { runTurn } from './turn'
+import type { Env } from '../env'
+import { ensureTick } from '../schedule/tick'
+import { runTurn } from '../chat/turn'
 
 const LIKE = new Set(['like', 'love', 'emphasize', '👍', '❤️', '‼️', '🔥'])
 const DISLIKE = new Set(['dislike', 'laugh', '👎', '😂', '❓'])
@@ -22,7 +22,7 @@ export async function keikiTurn(c: Context<{ Bindings: Env }>) {
     throw error
   }
 
-  // Every signed request keeps the background chain alive (src/tick.ts).
+  // Every signed request keeps the background chain alive (src/schedule/tick.ts).
   c.executionCtx.waitUntil(ensureTick(c.env).catch(e => console.error('tick_seed_failed', e instanceof Error ? e.message : e)))
 
   if (request.kind === 'turn') {

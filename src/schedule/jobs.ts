@@ -1,24 +1,20 @@
-import { getBrandById, getWorkspace, logNotice, noticeStats } from './db'
-import type { Env, Job } from './env'
-import { interruptProbability } from './model'
-import { notify } from './notify'
-import { runScan } from './scan'
+import { getBrandById, getWorkspace, logNotice, noticeStats, sqliteMs } from '../lib/db'
+import type { Env, Job } from '../env'
+import { interruptProbability } from '../lib/model'
+import { notify } from '../keiki/notify'
+import { runScan } from '../scan/scan'
 import { claimTick } from './tick'
 import { mayInterrupt, reportDue } from './volume'
 
-// Background schedule. Runs from the queue chain in src/tick.ts (the account has no cron slots), or from
-// Cron Triggers if they are ever added back. Every tick (30 minutes):
+// Background jobs. The sweep runs on every link of the queue chain in src/schedule/tick.ts (the account
+// has no cron slots). Every tick (30 minutes):
 // - queue a scan for each brand that is due
-// - text first about urgent findings, inside their volume rules (src/volume.ts): right kind, a decision
+// - text first about urgent findings, inside their volume rules (src/schedule/volume.ts): right kind, a decision
 //   model says it's worth the interruption, not in their quiet hours, under their daily cap
 // - send the card report at 9am their time: daily on 'daily', Mondays otherwise
 const BRANDS_PER_TICK = 20
 const ALERT_NOTE = 'scoop: alert'
 export const REPORT_NOTE = 'scoop: report'
-
-export async function scheduled(_cron: string, env: Env) {
-  await sweep(env)
-}
 
 /** One tick of the queue chain. Stale or duplicate ticks do nothing. */
 export async function tickJob(env: Env, token: string) {
@@ -63,7 +59,7 @@ export async function scanJob(env: Env, job: Extract<Job, { type: 'scan' }>) {
   if (phase === 'warm') return
   // fast -> ai (about once a day) -> rest. Each is its own job, under 50 subrequests.
   if (phase === 'fast') {
-    const aiDue = !brand.last_ai_at || Date.now() - Date.parse(`${brand.last_ai_at.replace(' ', 'T')}Z`) > 20 * 3_600_000
+    const aiDue = !brand.last_ai_at || Date.now() - sqliteMs(brand.last_ai_at) > 20 * 3_600_000
     await env.JOBS.send({ ...job, type: 'scan', phase: aiDue ? 'ai' : 'rest', first })
   }
   if (phase === 'ai') return void (await env.JOBS.send({ ...job, type: 'scan', phase: 'rest', first }))

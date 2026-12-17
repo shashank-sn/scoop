@@ -1,7 +1,7 @@
 // Unit tests for finding detection. Run: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { detect, titleKey } from '../src/detect.ts'
+import { detect, titleKey } from '../src/scan/detect.ts'
 
 const now = new Date('2026-12-16T12:00:00Z')
 const hoursAgo = h => new Date(now.getTime() - h * 3_600_000).toISOString()

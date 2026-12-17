@@ -1,7 +1,7 @@
 // Unit tests for the reply guards: no made-up quotes, "mixed" only with both sides. Run: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { toneNote, unquoteInvented } from '../src/guards.ts'
+import { toneNote, unquoteInvented } from '../src/chat/guards.ts'
 
 const said = 'pretty much, edge is a tiny script and no cookie banner needed, EU-hosted too'
 

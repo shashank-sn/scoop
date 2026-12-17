@@ -9,7 +9,7 @@ import { dynamicTool, jsonSchema } from 'ai'
 // Minimal streamable-HTTP JSON-RPC client; responses may be JSON or a short SSE stream.
 
 const WANTED = new Set(['ask_question', 'render_cards', 'set_contact_card'])
-/** Tools the chat model may call itself. Card reports are built by code from stored numbers (src/report.ts). */
+/** Tools the chat model may call itself. Card reports are built by code from stored numbers (src/report/report.ts). */
 const FOR_MODEL = new Set(['ask_question'])
 
 type McpTool = { name: string; description?: string; inputSchema?: any }

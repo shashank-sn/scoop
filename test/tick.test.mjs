@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { chainDead, claimDigest, claimTick, digestDay, ensureTick, GRACE_MS, TICK_SECONDS } from '../src/tick.ts'
+import { chainDead, claimDigest, claimTick, digestDay, ensureTick, GRACE_MS, TICK_SECONDS } from '../src/schedule/tick.ts'
 
 function fakeEnv() {
   const db = new DatabaseSync(':memory:')
