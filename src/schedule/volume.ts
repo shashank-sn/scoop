@@ -8,7 +8,15 @@ export const ALERT_MODES: AlertMode[] = ['less', 'urgent', 'more', 'daily', 'wee
 /** Interrupting texts per rolling 24 hours, by mode. daily/weekly/off never interrupt. */
 export const DAILY_CAP: Record<AlertMode, number> = { less: 1, urgent: 2, more: 4, daily: 0, weekly: 0, off: 0 }
 
-/** Finding kinds worth an interruption, by mode. */
+/**
+ * The decision model's "act on it this week?" probability a finding needs before it interrupts, by mode.
+ * less: only the clearest act-now, urgent: act this week, more: plan-for-it too (src/report/synthesize.ts bands).
+ */
+const ALERT_BAR: Partial<Record<AlertMode, number>> = { less: 0.8, urgent: 0.66, more: 0.33 }
+/** The lowest bar of any mode: a finding scored under it can never become an alert. */
+export const MIN_BAR = 0.33
+
+/** Without a decision model, the finding kinds that interrupt, by mode. */
 const HOT = ['leak', 'sentiment_drop', 'rival_heat']
 const URGENT = [...HOT, 'opening', 'ai_gap', 'ai_rival_rise']
 function interruptKinds(mode: string): Set<string> {
@@ -21,8 +29,6 @@ function interruptKinds(mode: string): Set<string> {
 /** Quiet hours in their local time: no texts first from 22:00 to 08:00. */
 export const QUIET_FROM = 22
 export const QUIET_TO = 8
-/** The report goes out in this local hour. */
-const REPORT_HOUR = 9
 
 export function localTime(tz: string, now: Date): { hour: number; weekday: number } {
   try {
@@ -60,20 +66,60 @@ export function validTz(tz: string) {
   }
 }
 
-/** Whether to interrupt now: right kind, not quiet hours, under today's cap. */
-export function mayInterrupt(o: { mode: string; tz: string; now: Date; sentToday: number; kinds: string[] }) {
-  const allowed = interruptKinds(o.mode)
-  if (!o.kinds.some(k => allowed.has(k))) return { ok: false, why: 'not_urgent_enough' }
+/** Whether Scoop may text first right now: their mode texts first, not paused, not quiet hours, under the cap. */
+export function alertGate(o: { mode: string; tz: string; now: Date; sentToday: number; pausedUntil?: string | null }) {
+  const cap = DAILY_CAP[o.mode as AlertMode] ?? 0
+  if (!cap) return { ok: false, why: 'mode_never_texts_first' }
+  if (paused(o.pausedUntil, o.now)) return { ok: false, why: 'paused' }
   if (isQuiet(o.tz, o.now)) return { ok: false, why: 'quiet_hours' }
-  if (o.sentToday >= (DAILY_CAP[o.mode as AlertMode] ?? 0)) return { ok: false, why: 'daily_cap' }
+  if (o.sentToday >= cap) return { ok: false, why: 'daily_cap' }
   return { ok: true, why: 'ok' }
 }
 
-/** Whether the card report is due: 9am their time, daily on 'daily', Mondays otherwise, once per day. */
-export function reportDue(o: { mode: string; tz: string; now: Date; hoursSinceLast: number | null }) {
-  if (o.mode === 'off') return false
-  const { hour, weekday } = localTime(o.tz, o.now)
-  if (hour !== REPORT_HOUR) return false
+export type AlertCandidate = { id: number; kind: string; score: number | null }
+
+/**
+ * The one finding worth texting about, or null. Scored findings must clear their mode's bar, best score first;
+ * when the decision model gave no score, the finding kind decides, as before.
+ */
+export function pickAlert<T extends AlertCandidate>(candidates: T[], mode: string): T | null {
+  const bar = ALERT_BAR[mode as AlertMode]
+  if (bar === undefined) return null
+  const kinds = interruptKinds(mode)
+  const ok = candidates.filter(c => (c.score === null ? kinds.has(c.kind) : c.score >= bar))
+  return ok.sort((a, b) => (b.score ?? bar) - (a.score ?? bar) || a.id - b.id)[0] ?? null
+}
+
+/** True while "pause" is on. pausedUntil is a D1 UTC datetime. */
+function paused(pausedUntil: string | null | undefined, now: Date) {
+  if (!pausedUntil) return false
+  const until = Date.parse(/T/.test(pausedUntil) ? pausedUntil : `${pausedUntil.replace(' ', 'T')}Z`)
+  return Number.isFinite(until) && until > now.getTime()
+}
+
+export type ReportSchedule = { status: string; day: number; hour: number }
+export const DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+
+/** A report hour inside the hours Scoop may text first (08:00 to 21:00 local). */
+export function reportHour(hour: number) {
+  return Math.min(QUIET_FROM - 1, Math.max(QUIET_TO, Math.round(hour)))
+}
+
+/** "monday 9am", for the plan bubble and the tool's answer. */
+export function scheduleLabel(s: Pick<ReportSchedule, 'day' | 'hour'>) {
+  const h = s.hour % 12 || 12
+  return `${DAY_NAMES[s.day] ?? 'monday'} ${h}${s.hour < 12 ? 'am' : 'pm'}`
+}
+
+/**
+ * Whether the report is due now, once per slot. daily mode: every day at their hour. Otherwise weekly at their
+ * day and hour, unless they said no (status off). Never when alerts are off or paused.
+ */
+export function reportDue(o: { mode: string; schedule: ReportSchedule; tz: string; now: Date; hoursSinceLast: number | null; pausedUntil?: string | null }) {
+  if (o.mode === 'off' || paused(o.pausedUntil, o.now)) return false
   if (o.hoursSinceLast !== null && o.hoursSinceLast < 20) return false
-  return o.mode === 'daily' || weekday === 1
+  const { hour, weekday } = localTime(o.tz, o.now)
+  if (hour !== o.schedule.hour) return false
+  if (o.mode === 'daily') return true
+  return o.schedule.status !== 'off' && weekday === o.schedule.day
 }

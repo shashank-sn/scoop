@@ -2,14 +2,19 @@
 // bubbles (Keiki's shared-line rule allows 3 sends before the contact replies) and returns message ids,
 // which the stock client drops, so tapbacks and threaded replies can be mapped back to findings.
 
+import { gapAfter } from '../chat/shape'
+
 export type Bubble = { text: string; replyTo?: string; findingId?: number }
 
-/** Pause between bubbles in one turn, so they land as separate texts at a human pace, not a burst. */
-const BUBBLE_GAP_MS = 1_400
+/** Near the turn's end the gap shrinks to this, so the reply still lands before Keiki's deadline. */
+const MIN_GAP_MS = 500
 
 export class Outbox {
   bubbles: Bubble[] = []
   private lastAt = 0
+  private lastGap = 0
+  /** Epoch ms after which bubbles go out with the minimum gap (set from the turn's budget). */
+  until = Infinity
   /** What Keiki said about each send, for the delivery debug log. */
   results: { held: boolean; delivered: boolean | null; id: string | null; error?: string }[] = []
   constructor(
@@ -26,10 +31,12 @@ export class Outbox {
   /** Sends one bubble now. Returns its Keiki message id, or null when it was not sent. */
   async send(bubble: Bubble): Promise<string | null> {
     if (!bubble.text.trim() || this.room() <= 0) return null
-    const wait = this.lastAt + BUBBLE_GAP_MS - Date.now()
+    const gap = Date.now() + this.lastGap > this.until ? MIN_GAP_MS : this.lastGap
+    const wait = this.lastAt + gap - Date.now()
     if (this.lastAt && wait > 0) await new Promise(r => setTimeout(r, wait))
     const n = this.bubbles.push(bubble)
     this.lastAt = Date.now()
+    this.lastGap = gapAfter(bubble.text)
     const res = await fetch(`${this.turnUrl}/messages`, {
       method: 'POST',
       headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
@@ -55,6 +62,7 @@ export class Outbox {
   sentElsewhere(label: string) {
     this.bubbles.push({ text: label })
     this.lastAt = Date.now()
+    this.lastGap = gapAfter(label)
   }
 
   /** Every tapback this turn and what Keiki said, for the debug log (a failed tapback never fails the turn). */
@@ -78,15 +86,4 @@ export class Outbox {
       return false
     }
   }
-}
-
-/**
- * Splits a model reply into at most `max` bubbles on blank lines, the way people text. When there are
- * more parts than room, the extra parts join the last bubble on single line breaks, never blank lines.
- */
-export function toBubbles(text: string, max: number): string[] {
-  const parts = text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
-  if (max <= 0) return []
-  if (parts.length <= max) return parts
-  return [...parts.slice(0, max - 1), parts.slice(max - 1).join('\n')]
 }

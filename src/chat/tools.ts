@@ -1,13 +1,13 @@
 import { tool } from 'ai'
 import { z } from 'zod'
-import { getBrand, getWorkspace, remember, resetWorkspace, saveBrand, saveProfile, setAlerts, setTz, type Brand } from '../lib/db'
+import { getBrand, getWorkspace, remember, resetWorkspace, saveBrand, saveProfile, setAlerts, setPause, setSchedule, setTz, type Brand } from '../lib/db'
 import type { Env } from '../env'
 import { ENGINE_LABEL, engineLabel } from '../scan/aeo'
 import { onboardingTools } from './onboard'
 import { perception, searchMentions } from '../report/perceive'
 import { startScan, warmScan } from '../schedule/jobs'
 import type { Mood } from './tapback'
-import { ALERT_MODES, DAILY_CAP, QUIET_FROM, QUIET_TO, validTz } from '../schedule/volume'
+import { ALERT_MODES, DAILY_CAP, DAY_NAMES, QUIET_FROM, QUIET_TO, reportHour, scheduleLabel, validTz } from '../schedule/volume'
 
 // The tools Scoop's chat model can call. Findings a scan produces are not written by the chat model:
 // they are queued on `brief` and sent as their own bubbles after the reply, with their links.
@@ -246,13 +246,51 @@ export function scoopTools(env: Env, workspaceId: string, state: TurnState) {
       },
     }),
     set_alerts: tool({
-      description: `How often Scoop texts first. less: only the hottest stuff, at most ${DAILY_CAP.less} a day. urgent (default): when something needs a decision, at most ${DAILY_CAP.urgent} a day. more: also buyer-demand moments, at most ${DAILY_CAP.more} a day. daily: no interruptions, a report link every morning. weekly: Monday report only. off: never text first. Map "text me less" to less, "more" to more. Pass tz (IANA, like America/New_York) when they say where they are. Never texts first between ${QUIET_FROM}:00 and ${QUIET_TO}:00 their time.`,
-      inputSchema: z.object({ mode: z.enum(ALERT_MODES as [string, ...string[]]).optional(), tz: z.string().optional() }),
-      execute: async ({ mode, tz }) => {
+      description: `How often Scoop texts first about findings. less: only the hottest stuff, at most ${DAILY_CAP.less} a day. urgent (default): when something needs a decision this week, at most ${DAILY_CAP.urgent} a day. more: also things worth planning for, at most ${DAILY_CAP.more} a day. daily: no interruptions, a report link every morning. weekly: the weekly report only. off: never text first. Map "text me less" to less, "more" to more. pause_days: "pause", "quiet for a bit", "stop for a week" (default 7; nothing goes out first, report included). resume: "unpause", "back on". Pass tz (IANA, like America/New_York) when they say where they are. Never texts first between ${QUIET_FROM}:00 and ${QUIET_TO}:00 their time.`,
+      inputSchema: z.object({
+        mode: z.enum(ALERT_MODES as [string, ...string[]]).optional(),
+        pause_days: z.number().int().min(1).max(60).optional(),
+        resume: z.boolean().optional(),
+        tz: z.string().optional(),
+      }),
+      execute: async ({ mode, pause_days, resume, tz }) => {
         if (mode) await setAlerts(env.DB, workspaceId, mode)
+        if (pause_days) await setPause(env.DB, workspaceId, pause_days)
+        else if (resume) await setPause(env.DB, workspaceId, null)
         if (tz && validTz(tz)) await setTz(env.DB, workspaceId, tz)
         const ws = await getWorkspace(env.DB, workspaceId)
-        return { alerts: ws?.alerts, cap_per_day: DAILY_CAP[(ws?.alerts ?? 'urgent') as keyof typeof DAILY_CAP], quiet_hours: `${QUIET_FROM}:00-${QUIET_TO}:00`, tz: ws?.tz }
+        return {
+          alerts: ws?.alerts,
+          cap_per_day: DAILY_CAP[(ws?.alerts ?? 'urgent') as keyof typeof DAILY_CAP],
+          paused_until_utc: ws?.paused_until ?? null,
+          quiet_hours: `${QUIET_FROM}:00-${QUIET_TO}:00`,
+          tz: ws?.tz,
+          note: 'Confirm in one short line, no question.',
+        }
+      },
+    }),
+    set_report_schedule: tool({
+      description:
+        'Save their answer about the weekly report. yes/ok/sure -> weekly=true. A different day or time ("fridays", "tuesday 4pm") -> weekly=true with that day and hour (24h, their local time). no/skip -> weekly=false. Pass tz (IANA) if they say where they are.',
+      inputSchema: z.object({
+        weekly: z.boolean(),
+        day: z.enum(DAY_NAMES as [string, ...string[]]).optional(),
+        hour: z.number().int().min(0).max(23).optional(),
+        tz: z.string().optional(),
+      }),
+      execute: async ({ weekly, day, hour, tz }) => {
+        if (tz && validTz(tz)) await setTz(env.DB, workspaceId, tz)
+        const h = hour === undefined ? null : reportHour(hour)
+        await setSchedule(env.DB, workspaceId, { status: weekly ? 'on' : 'off', day: day ? DAY_NAMES.indexOf(day) : null, hour: h })
+        const ws = await getWorkspace(env.DB, workspaceId)
+        const when = ws ? scheduleLabel(ws.schedule) : null
+        return weekly
+          ? {
+              weekly: true,
+              when: `${when} their time (${ws?.tz})`,
+              note: `${h !== null && h !== hour ? `You don't text between ${QUIET_FROM}:00 and ${QUIET_TO}:00, so it moved to ${when}. Say so. ` : ''}Confirm in one short line with the day and time. No question.`,
+            }
+          : { weekly: false, note: 'Confirm in one short line: no weekly report; they can text "report" anytime. No question.' }
       },
     }),
   }

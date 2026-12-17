@@ -1,4 +1,4 @@
-import { guessTz } from '../schedule/volume'
+import { guessTz, type ReportSchedule } from '../schedule/volume'
 import type { TaggedMention } from '../scan/detect'
 
 export type Brand = {
@@ -30,15 +30,48 @@ export type Profile = {
   [k: string]: string | undefined
 }
 
-export type Workspace = { id: string; agent_id: string; alerts: string; notes: string[]; profile: Profile; tz: string }
+export type Workspace = {
+  id: string
+  agent_id: string
+  alerts: string
+  notes: string[]
+  profile: Profile
+  tz: string
+  /** The weekly report slot in their local time, and whether they said yes (src/schedule/volume.ts). */
+  schedule: ReportSchedule
+  /** D1 UTC datetime until which Scoop texts nothing first ("pause"), or null. */
+  paused_until: string | null
+}
 
 export async function getWorkspace(db: D1Database, id: string): Promise<Workspace | null> {
   const row = await db
-    .prepare('SELECT id, agent_id, alerts, notes, profile, tz FROM workspace WHERE id = ?')
+    .prepare('SELECT id, agent_id, alerts, notes, profile, tz, report_status, report_day, report_hour, paused_until FROM workspace WHERE id = ?')
     .bind(id)
-    .first<{ id: string; agent_id: string; alerts: string; notes: string; profile: string; tz: string | null }>()
+    .first<{ id: string; agent_id: string; alerts: string; notes: string; profile: string; tz: string | null; report_status: string; report_day: number; report_hour: number; paused_until: string | null }>()
   if (!row) return null
-  return { ...row, notes: JSON.parse(row.notes || '[]'), profile: JSON.parse(row.profile || '{}'), tz: row.tz || guessTz(row.id) }
+  return {
+    id: row.id,
+    agent_id: row.agent_id,
+    alerts: row.alerts,
+    notes: JSON.parse(row.notes || '[]'),
+    profile: JSON.parse(row.profile || '{}'),
+    tz: row.tz || guessTz(row.id),
+    schedule: { status: row.report_status, day: row.report_day, hour: row.report_hour },
+    paused_until: row.paused_until,
+  }
+}
+
+/** Saves the weekly report answer. Day and hour are local; null keeps the current value. */
+export async function setSchedule(db: D1Database, id: string, s: { status: 'asked' | 'on' | 'off'; day?: number | null; hour?: number | null }) {
+  await db
+    .prepare('UPDATE workspace SET report_status = ?, report_day = coalesce(?, report_day), report_hour = coalesce(?, report_hour) WHERE id = ?')
+    .bind(s.status, s.day ?? null, s.hour ?? null, id)
+    .run()
+}
+
+/** "pause" for some days, or null to resume. */
+export async function setPause(db: D1Database, id: string, days: number | null) {
+  await db.prepare("UPDATE workspace SET paused_until = CASE WHEN ? IS NULL THEN NULL ELSE datetime('now', ?) END WHERE id = ?").bind(days, `+${days ?? 0} days`, id).run()
 }
 
 /** Merges what they told Scoop into their profile. Empty values are ignored. */
@@ -193,9 +226,13 @@ export async function addUsage(db: D1Database, workspaceId: string, calls: numbe
 
 export type FindingRow = { id: number; brand_id: number; key: string; kind: string; body: string; evidence: string; created_at: string; delivered_at: string | null; message_id: string | null; rating: number | null }
 
-export async function pendingFindings(db: D1Database, workspaceId: string): Promise<FindingRow[]> {
+/** Findings due to be texted (a scan they asked for, or an alert) that haven't gone out, best first. */
+export async function pendingFindings(db: D1Database, workspaceId: string, limit: number): Promise<FindingRow[]> {
   return (
-    await db.prepare('SELECT * FROM finding WHERE workspace_id = ? AND delivered_at IS NULL ORDER BY id LIMIT 5').bind(workspaceId).all<FindingRow>()
+    await db
+      .prepare('SELECT * FROM finding WHERE workspace_id = ? AND delivered_at IS NULL AND to_text = 1 ORDER BY score IS NULL, score DESC, id LIMIT ?')
+      .bind(workspaceId, limit)
+      .all<FindingRow>()
   ).results
 }
 
@@ -249,7 +286,9 @@ export async function resetWorkspace(db: D1Database, id: string) {
     db.prepare('DELETE FROM finding WHERE workspace_id = ?').bind(id),
     db.prepare('DELETE FROM checkin WHERE workspace_id = ?').bind(id),
     db.prepare('DELETE FROM report WHERE workspace_id = ?').bind(id),
-    db.prepare("UPDATE workspace SET profile = '{}', notes = '[]', alerts = 'urgent' WHERE id = ?").bind(id),
+    db.prepare(
+      "UPDATE workspace SET profile = '{}', notes = '[]', alerts = 'urgent', report_status = 'unasked', report_day = 1, report_hour = 9, paused_until = NULL WHERE id = ?",
+    ).bind(id),
   ])
   return true
 }

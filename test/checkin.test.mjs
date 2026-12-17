@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { cancelCheckin, CHECKIN_SECONDS, checkinGate, checkinJob, checkinOpen, nudgeText, scheduleCheckin } from '../src/schedule/checkin.ts'
+import { cancelCheckin, CHECKIN_SECONDS, checkinJob, checkinOpen, nudgeText, scheduleCheckin } from '../src/schedule/checkin.ts'
+import { alertGate } from '../src/schedule/volume.ts'
 
 const WS = '+15555550100'
 const NOON_UTC = new Date('2026-12-16T12:00:00Z')
@@ -84,11 +85,11 @@ test('no check-in once onboarding is confirmed, in quiet hours, or past the dail
 
 test('the gate follows their volume mode', () => {
   const at = { tz: 'UTC', now: NOON_UTC, sentToday: 0 }
-  assert.equal(checkinGate({ ...at, mode: 'urgent' }).ok, true)
-  assert.equal(checkinGate({ ...at, mode: 'off' }).why, 'mode_never_texts_first')
-  assert.equal(checkinGate({ ...at, mode: 'weekly' }).ok, false)
-  assert.equal(checkinGate({ ...at, mode: 'less', sentToday: 1 }).why, 'daily_cap')
-  assert.equal(checkinGate({ ...at, mode: 'urgent', tz: 'Asia/Kolkata', now: new Date('2026-12-16T18:00:00Z') }).why, 'quiet_hours')
+  assert.equal(alertGate({ ...at, mode: 'urgent' }).ok, true)
+  assert.equal(alertGate({ ...at, mode: 'off' }).why, 'mode_never_texts_first')
+  assert.equal(alertGate({ ...at, mode: 'weekly' }).ok, false)
+  assert.equal(alertGate({ ...at, mode: 'less', sentToday: 1 }).why, 'daily_cap')
+  assert.equal(alertGate({ ...at, mode: 'urgent', tz: 'Asia/Kolkata', now: new Date('2026-12-16T18:00:00Z') }).why, 'quiet_hours')
 })
 
 test('the nudge offers to start with what Scoop knows, one question, no blank lines', () => {

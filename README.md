@@ -47,8 +47,9 @@ https://www.reddit.com/r/email/comments/1yhmm7t/mailgun_alternative_for_specific
   | 💚 | people recommending you |
 - **Shows receipts.** Reply "show me proof" in a finding's thread and the sources come back in that thread.
 - **Answers questions in plain chat**, like "how are people seeing us lately?" or "anyone switching away from sendgrid?".
-- **Sends a weekly card report on Mondays.** It covers sentiment, share of voice, top findings, AI visibility and the play for the week, followed by a bubble with the links.
-- **Doesn't spam.** It never texts at night and keeps to a small daily cap. You can say "less", "more" or "only urgent stuff" at any time. A decision model checks whether a finding is worth interrupting you for.
+- **Sends a weekly report when you agree to it.** Once you confirm your profile, Scoop plays back what it will watch and proposes Monday 9am your time. Say yes, pick another day or time, or say no. The report is one text with a link to a page that covers sentiment, share of voice, top findings, AI visibility and the play for the week.
+- **Texts first only when it matters.** When a background scan finds something a decision model says needs a move this week, Scoop texts that one finding with one link. It never texts at night, keeps to a small daily cap and never sends the same finding twice. You can say "less", "more" or "pause" at any time.
+- **Texts like a person.** Replies are a few short bubbles with one question at most, paced so they don't land as a wall. Long material goes on the report page.
 
 ## How it works
 
