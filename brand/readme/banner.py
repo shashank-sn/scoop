@@ -18,7 +18,7 @@ FACE = """<g transform="translate(298 411) rotate(-22)"><ellipse rx="31" ry="45"
 
 out = []
 a = out.append
-a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Scoop: a market intelligence analyst you text on iMessage. Decisions, not mentions.">')
+a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="Scoop: a market intelligence analyst you text on iMessage.">')
 a('<title>Scoop: a market intelligence analyst you text on iMessage</title>')
 a('<defs>')
 a('<clipPath id="card"><rect width="1280" height="440" rx="28"/></clipPath>')
@@ -26,79 +26,30 @@ a('<pattern id="dots" width="56" height="56" patternUnits="userSpaceOnUse"><g fi
   '<g transform="translate(14 14)"><ellipse rx="2.4" ry="6.4"/><ellipse rx="2.4" ry="6.4" transform="rotate(60)"/><ellipse rx="2.4" ry="6.4" transform="rotate(120)"/></g>'
   '<circle cx="42" cy="42" r="2.4"/></g></pattern>')
 a('<radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#E9E5FB"/><stop offset="1" stop-color="#E9E5FB" stop-opacity="0"/></radialGradient>')
-a('<linearGradient id="fade" x1="0" x2="1"><stop offset="0" stop-color="#FDFCFF" stop-opacity="1"/><stop offset="0.55" stop-color="#FDFCFF" stop-opacity="0.92"/><stop offset="1" stop-color="#FDFCFF" stop-opacity="0.35"/></linearGradient>')
-a('<filter id="shadow" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#2A1F6B" flood-opacity="0.10"/></filter>')
+a('<radialGradient id="fade" cx="0.5" cy="0.5" r="0.5" gradientTransform="translate(0.5 0.5) scale(1 2.2) translate(-0.5 -0.5)"><stop offset="0" stop-color="#FDFCFF" stop-opacity="1"/><stop offset="0.55" stop-color="#FDFCFF" stop-opacity="0.9"/><stop offset="1" stop-color="#FDFCFF" stop-opacity="0.35"/></radialGradient>')
 a('__GLYPHS__')
 a('</defs>')
 a('<g clip-path="url(#card)">')
 a(f'<rect width="{W}" height="{H}" fill="#FDFCFF"/>')
 a(f'<rect width="{W}" height="{H}" fill="url(#dots)"/>')
 a(f'<rect width="{W}" height="{H}" fill="url(#fade)"/>')
-a('<circle cx="190" cy="214" r="190" fill="url(#glow)"/>')
-# flower
-a(f'<g transform="translate(62 72) scale(0.505)"><g transform="translate(-80 -110)"><path fill="{PURPLE}" d="{FLOWER}"/>{FACE}</g></g>')
-
-# wordmark + tagline
+# Flower, wordmark and tagline, centered as one group.
+# Flower and text ink box before the shift (measured from a render): x 65.5..772, y 71.5..362.5.
 tx = 368
+lines = ["A market intelligence analyst", "you text on iMessage."]
+right = max(tx - 4 + measure("Scoop", 132, 650, -0.045), *(tx + measure(l, 31, 420, -0.01) for l in lines))
+left, top, bottom = 65.5, 71.5, 362.5
+dx = (W - (right - left)) / 2 - left
+dy = (H - (bottom - top)) / 2 - top
+a(f'<g transform="translate({dx:.1f} {dy:.1f})">')
+a('<circle cx="190" cy="214" r="190" fill="url(#glow)"/>')
+a(f'<g transform="translate(62 72) scale(0.505)"><g transform="translate(-80 -110)"><path fill="{PURPLE}" d="{FLOWER}"/>{FACE}</g></g>')
 el, _ = G.text("Scoop", tx - 4, 206, 132, 650, -0.045, fill=INK)
 a(el)
-for i, line in enumerate(["A market intelligence analyst", "you text on iMessage."]):
+for i, line in enumerate(lines):
     el, _ = G.text(line, tx, 262 + i * 40, 31, 420, -0.01, fill=MUTED)
     a(el)
-# pill
-label = "decisions, not mentions"
-lw = measure(label, 19, 560, 0.0)
-px, py = tx, 334
-a(f'<rect x="{px}" y="{py}" width="{lw + 40:.1f}" height="38" rx="19" fill="#EFECFD"/>')
-a(f'<circle cx="{px + 19}" cy="{py + 19}" r="4.5" fill="{PURPLE}"/>')
-el, _ = G.text(label, px + 31, py + 25.5, 19, 560, fill='#4B3FB0')
-a(el)
-
-# iMessage mock: one outgoing bubble, one finding bubble
-bx = 832
-# outgoing (blue, right aligned)
-q = "anyone switching away from mailgun?"
-qs = 19
-qw = measure(q, qs, 430)
-ox2 = 1222
-a(f'<g filter="url(#shadow)">')
-a(f'<rect x="{ox2 - qw - 36:.1f}" y="70" width="{qw + 36:.1f}" height="46" rx="23" fill="#1E8CFF"/>')
-a(f'<path d="M {ox2-14} 104 C {ox2-10} 112, {ox2-2} 116, {ox2+7} 117 C {ox2-3} 118, {ox2-12} 116, {ox2-22} 110 Z" fill="#1E8CFF"/>')
 a('</g>')
-el, _ = G.text(q, ox2 - 18, 99.5, qs, 430, fill='#fff', anchor="end")
-a(el)
-# incoming finding bubble
-fx, fy, fw, fh = 818, 140, 404, 214
-a('<g filter="url(#shadow)">')
-a(f'<rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" rx="26" fill="#F1F1F4"/>')
-a(f'<path d="M {fx+14} {fy+fh-30} C {fx+10} {fy+fh-12}, {fx+2} {fy+fh-3}, {fx-7} {fy+fh+1} C {fx+5} {fy+fh+2}, {fx+16} {fy+fh-2}, {fx+26} {fy+fh-8} Z" fill="#F1F1F4"/>')
-a('</g>')
-# target icon instead of emoji
-cx, cy = fx + 34, fy + 36
-a(f'<circle cx="{cx}" cy="{cy}" r="11" fill="none" stroke="#E5484D" stroke-width="3"/><circle cx="{cx}" cy="{cy}" r="4.5" fill="#E5484D"/>')
-rows = [
-    ("a prospect wants a mailgun", 21, 640, INK, fx + 56, fy + 43),
-    ("alternative, and is shopping now", 21, 640, INK, fx + 24, fy + 72),
-]
-for t, s, w8, col, x0, y0 in rows:
-    el, _ = G.text(t, x0, y0, s, w8, -0.005, fill=col)
-    a(el)
-lines = [
-    ("why", "they're leaving a rival this week", fy + 112),
-    ("do", "reply with your deliverability story", fy + 146),
-]
-for k, v, y0 in lines:
-    el, kw = G.text(k, fx + 24, y0, 18, 600, fill=PURPLE)
-    a(el)
-    el, _ = G.text(v, fx + 24 + 44, y0, 18, 420, fill='#3D3D3D')
-    a(el)
-el, _ = G.text("reddit.com/r/email/comments/1yhmm7t", fx + 24, fy + 186, 16, 450, fill='#1E6FD9')
-a(el)
-# delivered label
-el, _ = G.text("Scoop · just now", fx + 8, fy + fh + 26, 14, 450, fill='#9A9AA2')
-a(el)
-
-a(f'<rect y="{H - 8}" width="{W}" height="8" fill="{PURPLE}"/>')
 a('</g>')
 a(f'<rect x="0.5" y="0.5" width="{W - 1}" height="{H - 1}" rx="27.5" fill="none" stroke="#E7E3F8"/>')
 a('</svg>')

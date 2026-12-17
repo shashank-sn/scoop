@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="brand/readme/banner.svg" alt="Scoop: a market intelligence analyst you text on iMessage. Decisions, not mentions." width="100%">
+  <img src="brand/readme/banner.svg" alt="Scoop: a market intelligence analyst you text on iMessage." width="100%">
 </p>
 
 Scoop gets to know your company the way a person would on a first call. Then it watches how real people, the press and AI answer engines talk about you and your rivals, and texts you only when something needs a decision.
