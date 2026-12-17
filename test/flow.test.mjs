@@ -92,3 +92,23 @@ test('a finding links the evidence the writer named, else the one that matches w
   // Already linked by the finding above: the next best.
   assert.equal(pickProof(what, ev, 1, new Set([ev[1].url])), ev[0].url)
 })
+
+test('a rhetorical question keeps the answer that follows it', () => {
+  const out = shapeReply(["so what's the move? ship the export fix this week.", 'then post in the two threads and dm the 3 users.'], { room: 3, maxLinks: 1 })
+  assert.equal(out.length, 2)
+  assert.match(out[1], /dm the 3 users/)
+})
+
+test('the question that asks moves to the end, and earlier asks are dropped', () => {
+  const out = shapeReply(['ship the fix. sound good?', 'want the draft?', 'the thread is here https://a.example/t'], { room: 3, maxLinks: 1 })
+  assert.deepEqual(out, ['ship the fix.', 'the thread is here\nhttps://a.example/t', 'want the draft?'])
+})
+
+test('markdown links become the words and a clean url', () => {
+  const [b] = shapeReply(['read [this thread](https://x.example/abc), it says it all.'], { room: 3, maxLinks: 1 })
+  assert.equal(b, 'read this thread, it says it all.\nhttps://x.example/abc')
+})
+
+test('the e2e looks for the same plan words the code sends', () => {
+  assert.equal(PLAN_MARK, "here's what i'll keep an eye on")
+})

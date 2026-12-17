@@ -5,6 +5,8 @@
 //   OPENCODE_API_KEY=... MONID_API_KEY=... SCOOP_MODEL=glm-5.3-flash npm run test:demo
 import { execFileSync, spawn } from 'node:child_process'
 import { unquoteInvented } from '../src/chat/guards.ts'
+/** Must match PLAN_MARK in src/chat/plan.ts (this script runs without the .ts loader). */
+const PLAN_MARK = "here's what i'll keep an eye on"
 import { createHmac, randomBytes } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -110,6 +112,12 @@ const stop = () => { try { process.kill(-worker.pid, 'SIGTERM') } catch {} ; moc
 const fail = msg => { console.error(`\nFAIL: ${msg}\n--- wrangler ---\n${log.slice(-3000)}`); stop(); process.exit(1) }
 
 const base = `http://127.0.0.1:${PORT}`
+/** Reads or writes the local D1 the Worker uses. */
+const d1 = sql => JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 'scoop', '--local', '--persist-to', dir, '--json', '--command', sql], { env: { ...process.env, CI: '1' } }).toString())[0].results
+const URLS = /https?:\/\/\S+/g
+const prose = t => t.replace(URLS, '').trim()
+/** Every chat reply checked for shape: short bubbles, one question, few links, a human pace. */
+const shapes = []
 for (let i = 0; ; i++) {
   try { if ((await fetch(base)).ok) break } catch {}
   if (i > 120) fail('wrangler dev did not start')
@@ -173,6 +181,16 @@ async function text(words, opts = {}) {
   if (taps.length) console.log(`   [tapbacks on your text: ${taps.join(' then ')}]`)
   console.log(`   [turn ${secs.toFixed(1)}s, ${bubbles.length} bubbles]`)
   if (secs > 30) fail(`a turn took ${secs.toFixed(1)}s; turns must close in well under 30s`)
+  // Shape: findings and the report carry their own fixed format; everything else is chat.
+  const chat = bubbles.filter(b => !/\nwhy: /.test(b.text) && !/\/r\/[\w-]{22}/.test(b.text) && !b.text.startsWith('['))
+  const longest = Math.max(0, ...chat.map(b => prose(b.text).length))
+  const links = bubbles.flatMap(b => b.text.match(URLS) ?? []).length
+  const questions = chat.map(b => b.text).join('\n').match(/\?/g)?.length ?? 0
+  const gaps = bubbles.slice(1).map((b, i) => (b.at && bubbles[i].at ? (b.at - bubbles[i].at) / 1000 : null)).filter(g => g !== null)
+  shapes.push({ words, bubbles: bubbles.length, longest, links, questions, gaps })
+  if (longest > 260) fail(`a chat bubble is ${longest} characters (want short texts): ${chat.find(b => prose(b.text).length === longest).text}`)
+  if (links > (opts.replyTo ? 2 : 1) + bubbles.filter(b => /\nwhy: /.test(b.text)).length) fail(`too many links in one reply (${links})`)
+  if (questions > 1) fail(`more than one question in one reply: ${chat.map(b => b.text).join(' | ')}`)
   const userSaid = [...history.filter(h => h.role === 'user').map(h => h.content), words].join('\n')
   const quoted = bubbles.find(b => unquoteInvented([b.text], userSaid)[0] !== b.text)
   if (quoted) fail(`Scoop put words in quotes the user never said: ${quoted.text}`)
@@ -236,6 +254,10 @@ for (const answer of [...(checkedIn ? ['yeah go for it'] : []), EDGE, LOSES, WOR
 }
 if (!goAt) fail('the first scan never started after onboarding')
 if (onIt[0]?.secs > 10) fail(`first bubble after the go-ahead took ${onIt[0].secs}s`)
+const plan = onIt.find(b => b.text.startsWith(PLAN_MARK))
+if (!plan) fail('the go-ahead turn did not play back the watch list and the weekly slot')
+if (!/monday 9am your time/.test(plan.text)) fail(`the plan bubble did not propose monday 9am: ${plan.text}`)
+if (onIt.at(-1) !== plan) fail('the plan bubble was not the last text of the go-ahead turn')
 const counted = onIt.map(b => b.text.match(/\b(two|three|four|five|2|3|4|5) (things|findings|signals)\b/i)).find(Boolean)
 if (counted) fail(`lead-in states a count ("${counted[0]}")`)
 // The first finding should come in the go-ahead turn itself (Keiki Tests only shows a turn's own reply).
@@ -255,11 +277,31 @@ await new Promise(r => setTimeout(r, 8_000))
 await lock
 const findings = [...onIt.filter(isFinding), ...proactive.filter(isFinding)]
 if (findings.some(f => !/https?:\/\//.test(f.text))) fail('a finding has no source link')
+if (findings.some(f => (f.text.match(URLS) ?? []).length !== 1)) fail('a finding carries more than one link')
+// Link relevance: print each finding's claim next to the title of the page it links, for a human read.
+for (const f of findings) {
+  const link = f.text.match(URLS)[0]
+  const title = d1(`SELECT title FROM mention WHERE url = '${link.replace(/'/g, "''")}' LIMIT 1`)[0]?.title ?? '(no stored mention)'
+  console.log(`   [finding: ${f.text.split('\n')[0]}\n    links: ${title}]`)
+}
 
 if (findings[0]) {
   const proof = await text('wait show me proof', { replyTo: findings[0].messageId })
   if (!proof.some(b => /https?:\/\//.test(b.text))) fail('proof reply has no link')
 }
+
+// The plan question was the last thing Scoop asked: answer it with another slot.
+await text('make it fridays at 4pm')
+const slot = d1(`SELECT report_status, report_day, report_hour FROM workspace WHERE id = '${CONVO}'`)[0]
+console.log(`   [weekly slot in D1: ${JSON.stringify(slot)}]`)
+if (slot?.report_status !== 'on' || slot.report_day !== 5 || slot.report_hour !== 16) fail(`the weekly slot was not saved as friday 4pm: ${JSON.stringify(slot)}`)
+
+// shashank's question from the screen recording: a tight answer and one question, not three essays.
+const advice = await text('what do i do with this information?')
+if (advice.length > 3) fail(`the advice answer took ${advice.length} bubbles`)
+const adviceChars = advice.reduce((n, b) => n + prose(b.text).length, 0)
+console.log(`   [advice answer: ${advice.length} bubbles, ${adviceChars} characters]`)
+if (adviceChars > 560) fail(`the advice answer is ${adviceChars} characters (want a tight reply)`)
 
 await text('how are people seeing us lately?')
 const report = await text('send me the weekly report')
@@ -293,6 +335,41 @@ if (/\b(we're|we are|our) (building|product|customers)\b/i.test(allText())) fail
 await text(`anyone switching away from ${RIVAL}?`)
 await text("hahaha ok that's actually useful")
 await text('ok this is a lot, text me less')
+await text('actually pause everything for a week')
+const paused = d1(`SELECT alerts, paused_until FROM workspace WHERE id = '${CONVO}'`)[0]
+console.log(`   [after pause: ${JSON.stringify(paused)}]`)
+if (!paused?.paused_until) fail('pause did not pause')
+await text('ok you can text me again')
+const resumed = d1(`SELECT alerts, paused_until FROM workspace WHERE id = '${CONVO}'`)[0]
+console.log(`   [after resume: ${JSON.stringify(resumed)}]`)
+if (resumed?.paused_until) fail('resume did not resume')
+
+// A proactive alert, end to end: a background finding the decision model scored as act-this-week, then the
+// background chain runs (its row is made overdue, and any request restarts it). Scoop texts that one finding alone.
+d1(`UPDATE workspace SET tz = 'Asia/Kolkata', alerts = 'urgent' WHERE id = '${CONVO}'`)
+d1(`DELETE FROM notice WHERE workspace_id = '${CONVO}' AND kind = 'alert'`)
+d1(`INSERT INTO finding (workspace_id, brand_id, key, kind, body, evidence, to_text, score) SELECT '${CONVO}', id, 'leak:test:alert:1', 'leak', '🚨 3 of your users say exports broke this week
+why: teams that can''t export churn fast
+do: post a status note and dm the three threads today
+https://example.com/exports-broke', '[]', 0, 0.92 FROM brand WHERE workspace_id = '${CONVO}'`)
+d1(`INSERT INTO finding (workspace_id, brand_id, key, kind, body, evidence, to_text, score) SELECT '${CONVO}', id, 'praise:test:alert:1', 'praise', '💚 two people recommended you
+why: x
+do: y
+https://example.com/praise', '[]', 0, 0.2 FROM brand WHERE workspace_id = '${CONVO}'`)
+d1('UPDATE tick SET due_at = 0')
+const before = proactive.length
+await fetch(base)
+const alerted = await waitFor(() => proactive.slice(before).some(b => /exports broke/.test(b.text)), 60_000)
+await new Promise(r => setTimeout(r, 4_000))
+const alertBubbles = proactive.slice(before)
+if (!alerted) fail('no proactive alert for an act-this-week finding')
+if (alertBubbles.length !== 1) fail(`the alert sent ${alertBubbles.length} bubbles (want the one finding): ${alertBubbles.map(b => b.text).join(' | ')}`)
+if (alertBubbles.some(b => /recommended you/.test(b.text))) fail('a low-priority finding was texted as an alert')
+await fetch(base)
+d1('UPDATE tick SET due_at = 0')
+await fetch(base)
+await new Promise(r => setTimeout(r, 6_000))
+if (proactive.length !== before + 1) fail('the same finding was alerted twice')
 
 // Tapbacks: 👀 on every text while Scoop thinks, then 👍 or the mood.
 const missing = tapbacks.filter(t => t.taps[0] !== '👀' || t.taps.length < 2)
@@ -305,7 +382,8 @@ await text('start over')
 const fresh = await text('hey')
 if (fresh.some(b => b.text.toLowerCase().includes(BRAND.split('.')[0].toLowerCase()))) fail('start over did not forget the brand')
 
-console.log('\n' + log.split('\n').filter(l => /scan \d+ |model_fallback|interrupt|subrequests|notice|report_synth/.test(l)).join('\n'))
+console.log('\n' + shapes.map(s => `   [shape] ${s.words.slice(0, 40).padEnd(40)} bubbles=${s.bubbles} longest=${s.longest} links=${s.links} q=${s.questions} gaps=${s.gaps.map(g => g.toFixed(1)).join(',')}`).join('\n'))
+console.log('\n' + log.split('\n').filter(l => /scan \d+ |model_fallback|alert_|subrequests|notice|report_synth/.test(l)).join('\n'))
 const over = [...log.matchAll(/subrequests (\S+) (\d+)/g)].filter(m => Number(m[2]) >= 50)
 if (over.length) fail(`a job went over the Workers Free limit of 50 subrequests: ${over.map(m => m[0]).join(', ')}`)
 console.log('\nPASS')

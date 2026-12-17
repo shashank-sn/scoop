@@ -85,8 +85,11 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
         const ws = await getWorkspace(db, workspaceId)
         await sendReport(env, out, await buildReport(env, brand, ws?.alerts === 'daily' ? 2 : 7), workspaceId, brand.id, origin)
       } else {
-        // An alert is one finding on its own; a scan they asked for may have two more.
-        await deliverPending(db, workspaceId, out, note.includes(ALERT_NOTE) ? 1 : 2)
+        // An alert is the one finding it names; a scan they asked for may have two more.
+        const alertId = note.includes(ALERT_NOTE) ? Number(note.match(new RegExp(`${ALERT_NOTE} (\\d+)`))?.[1]) : NaN
+        const named = alertId ? await db.prepare('SELECT id, body FROM finding WHERE id = ? AND workspace_id = ? AND delivered_at IS NULL').bind(alertId, workspaceId).first<{ id: number; body: string }>() : null
+        if (named) await sendFindings(db, out, [named])
+        else await deliverPending(db, workspaceId, out, note.includes(ALERT_NOTE) ? 1 : 2)
       }
       await logSends(db, workspaceId, turn, out)
       await completeWithRetry(client, { status: 'completed' })
@@ -115,7 +118,9 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
     if (known.length) context.push(`What they told you about themselves: ${known.map(([k, v]) => `${k}: ${v}`).join('; ')}`)
     if (afterCheckin && brand && !brand.confirmed) context.push(CHECKIN_CONTEXT)
     const lastSaid = [...turn.history].reverse().find(h => h.role === 'assistant')?.content ?? ''
-    if (ws?.schedule.status === 'asked' && lastSaid.includes(PLAN_MARK)) context.push(PLAN_CONTEXT)
+    // The plan question stays open for their next few texts (findings may land in between), never longer.
+    const recentSaid = turn.history.filter(h => h.role === 'assistant').slice(-4).map(h => String(h.content))
+    if (ws?.schedule.status === 'asked' && recentSaid.some(t => t.includes(PLAN_MARK))) context.push(PLAN_CONTEXT)
     if (!brand?.confirmed) {
       const gaps = onboardingGaps({ brand, profile })
       context.push(
@@ -249,9 +254,11 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
     if (!reply.some(p => p.trim()) && !out.bubbles.length && !native.deferred.length) throw new Error('empty_model_reply')
     if (!turn.silent) {
       const threadReply = finding?.message_id ?? undefined
-      // Room left after bubbles already sent during the turn (scan updates) and any poll or card stack.
+      // Room left after bubbles already sent during the turn (scan updates) and any poll or card stack. A turn that
+      // started a scan keeps one bubble for its first finding and, on the first scan, one for the plan.
       // At most one link, or two when they asked for proof on a finding.
-      const replyRoom = out.room() - native.deferred.length
+      const planDue = !!state.scan && ws?.schedule.status === 'unasked' && !!(await getBrand(db, workspaceId))?.confirmed
+      const replyRoom = out.room() - native.deferred.length - (state.scan ? 1 : 0) - (planDue ? 1 : 0)
       for (const bubble of shapeReply(reply, { room: replyRoom, maxLinks: finding ? 2 : 1 })) await out.send({ text: bubble, replyTo: threadReply })
       // Polls and card stacks go last, so they arrive under the text that sets them up.
       out.bubbles.push(...native.deferred.map(d => ({ text: `[${d.name}]` })))
@@ -259,7 +266,6 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
         // The scan runs as a queue job; hold this turn open briefly so its first finding arrives in this
         // reply (the only path Keiki Tests can show). Anything later is texted by a notice, or waits for
         // their next message. The first scan keeps the last bubble for the plan.
-        const planDue = ws?.schedule.status === 'unasked' && (await getBrand(db, workspaceId))?.confirmed
         const room = () => out.room() - (planDue ? 1 : 0)
         let found = false
         while (room() > 0 && Date.now() - turnStart < TURN_WAIT_MS) {
@@ -280,7 +286,10 @@ export async function runTurn(turn: KeikiTurn, turnToken: string, env: Env, orig
           await out.send({ text: planText({ competitors: b.competitors, buyerProblems: problems, schedule: ws!.schedule }) })
           await setSchedule(db, workspaceId, { status: 'asked' })
         }
-      } else if (out.room() > 0) await deliverPending(db, workspaceId, out, 1)
+      } else if (out.room() > 0 && !out.bubbles.at(-1)?.text.trim().endsWith('?')) {
+        // A finding that is due (an alert held back) follows the reply, but never buries the question they owe.
+        await deliverPending(db, workspaceId, out, 1)
+      }
       for (const d of native.deferred) await d.run().catch(error => console.warn('native_failed', d.name, error instanceof Error ? error.message : error))
       if (!turn.heldBack) await sendContactCard(db, workspaceId, out, mcp)
       // The reply is out: 👀 becomes 👍, or haha / 🔥 / ❤️ when their message had that mood.

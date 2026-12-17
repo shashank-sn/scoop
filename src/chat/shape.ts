@@ -9,7 +9,8 @@ export const REPLY_CHARS = 520
 
 const URL = /https?:\/\/\S+/g
 const sentences = (t: string) => t.match(/[^.!?\n]+(?:[.!?]+["')\]]*|\n|$)\s*/g)?.map(x => x.trim()).filter(Boolean) ?? [t]
-const prose = (t: string) => t.replace(URL, '').trim()
+const MD_LINK = /\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g
+const prose = (t: string) => t.replace(MD_LINK, '$1').replace(URL, (u: string) => u.match(/[).,!?;:'"\]]+$/)?.[0] ?? '').trim()
 
 /**
  * Pause before the next bubble: about the time it takes to read the last one, so texts land at a human pace
@@ -39,22 +40,24 @@ function clip(text: string, max: number): string {
  */
 export function shapeReply(parts: string[], o: { room: number; maxLinks: number }): string[] {
   if (o.room <= 0) return []
-  // Links: the first maxLinks survive, each alone on its own line at the end of its bubble.
+  // Links: the first maxLinks survive, each alone on its own line at the end of its bubble. Markdown links
+  // ([words](url)) become the words plus the bare url; punctuation after a url isn't part of it.
   let links = 0
-  let bubbles = parts.map(p => {
-    const urls = p.match(URL) ?? []
+  let bubbles = parts.map(raw => {
+    const md = [...raw.matchAll(MD_LINK)].map(m => m[2]!)
+    const p = raw.replace(MD_LINK, '$1')
+    const urls = [...md, ...(p.match(URL) ?? []).map(u => u.replace(/[).,!?;:'"\]]+$/, ''))]
     const keep = urls.filter(() => links++ < o.maxLinks)
     const text = prose(p).replace(/[ \t]+\n/g, '\n').replace(/\n{2,}/g, '\n').replace(/[ \t]{2,}/g, ' ').replace(/[:,\s]+$/, '').trim()
     return { text, urls: keep }
   })
-  // One question, and it comes last: questions in earlier bubbles are dropped.
-  const lastQ = bubbles.map(b => b.text.includes('?')).lastIndexOf(true)
-  bubbles = bubbles.map((b, i) => (i < lastQ ? { ...b, text: sentences(b.text).filter(s => !s.includes('?')).join(' ') } : b))
-  // Nothing after the question but its link.
-  if (lastQ >= 0) {
-    const tailLinks = bubbles.slice(lastQ + 1).flatMap(b => b.urls)
-    bubbles = [...bubbles.slice(0, lastQ), { ...bubbles[lastQ]!, urls: [...bubbles[lastQ]!.urls, ...tailLinks] }]
-  }
+  // One question, and it comes last. A bubble that ends with a question asks it; a question inside a bubble
+  // that goes on to answer it ("so what's the move? ship the fix") is rhetorical and stays. Only the last asking
+  // bubble keeps its question, and it moves to the end.
+  const asks = (t: string) => t.trim().endsWith('?')
+  const lastQ = bubbles.map(b => asks(b.text)).lastIndexOf(true)
+  bubbles = bubbles.map((b, i) => (i !== lastQ && asks(b.text) ? { ...b, text: sentences(b.text).filter(s => !s.includes('?')).join(' ') } : b))
+  if (lastQ >= 0 && lastQ < bubbles.length - 1) bubbles = [...bubbles.slice(0, lastQ), ...bubbles.slice(lastQ + 1), bubbles[lastQ]!]
   bubbles = bubbles.filter(b => b.text || b.urls.length)
   // A bubble that is only links joins the one before it, so the link previews under what it backs.
   bubbles = bubbles.reduce<typeof bubbles>((acc, b) => {

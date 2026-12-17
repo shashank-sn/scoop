@@ -4,7 +4,7 @@ import { decideEach } from '../lib/model'
 import { notify } from '../keiki/notify'
 import { runScan } from '../scan/scan'
 import { claimTick } from './tick'
-import { alertGate, pickAlert, reportDue } from './volume'
+import { alertGate, MIN_BAR, pickAlert, reportDue } from './volume'
 
 // Background jobs. The sweep runs on every link of the queue chain in src/schedule/tick.ts (the account
 // has no cron slots). Every tick (30 minutes):
@@ -94,7 +94,8 @@ export async function startScan(env: Env, brandId: number, first: boolean) {
 /** Findings held back by quiet hours, a pause or the cap get another look once the window opens. */
 async function nudgeHeld(env: Env) {
   const rows = await env.DB.prepare(
-    `SELECT DISTINCT workspace_id FROM finding WHERE delivered_at IS NULL AND to_text = 0 AND created_at >= datetime('now', '-24 hours') LIMIT 20`,
+    `SELECT workspace_id FROM finding WHERE delivered_at IS NULL AND to_text = 0 AND created_at >= datetime('now', '-24 hours')
+     AND (score IS NULL OR score >= ${MIN_BAR}) GROUP BY workspace_id ORDER BY max(created_at) DESC LIMIT 20`,
   ).all<{ workspace_id: string }>()
   for (const r of rows.results) await maybeAlert(env, r.workspace_id)
 }

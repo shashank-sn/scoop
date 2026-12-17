@@ -12,3 +12,6 @@ ALTER TABLE workspace ADD COLUMN paused_until TEXT;
 -- score: the decision model's probability that the team should act on it this week (null until scored).
 ALTER TABLE finding ADD COLUMN to_text INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE finding ADD COLUMN score REAL;
+-- Workspaces set up before this were told about the Monday report during onboarding: count that as asked,
+-- so they don't get the onboarding plan question on their next "check now".
+UPDATE workspace SET report_status = 'asked' WHERE id IN (SELECT workspace_id FROM brand WHERE confirmed = 1);

@@ -13,6 +13,8 @@ export const DAILY_CAP: Record<AlertMode, number> = { less: 1, urgent: 2, more: 
  * less: only the clearest act-now, urgent: act this week, more: plan-for-it too (src/report/synthesize.ts bands).
  */
 const ALERT_BAR: Partial<Record<AlertMode, number>> = { less: 0.8, urgent: 0.66, more: 0.33 }
+/** The lowest bar of any mode: a finding scored under it can never become an alert. */
+export const MIN_BAR = 0.33
 
 /** Without a decision model, the finding kinds that interrupt, by mode. */
 const HOT = ['leak', 'sentiment_drop', 'rival_heat']
