@@ -70,7 +70,7 @@ test('the plan bubble names what Scoop watches and the slot, with one question',
   assert.ok(t.startsWith(PLAN_MARK))
   assert.match(t, /Grammarly, Writer and hand-prompted style guides/)
   assert.doesNotMatch(t, /Jasper/)
-  assert.match(t, /buyers asking about make ai writing sound human/)
+  assert.match(t, /buyers looking for a fix \(make ai writing sound human\)/)
   assert.match(t, /monday 9am your time/)
   assert.equal(t.match(/\?/g).length, 1)
   assert.ok(t.length <= 280, `${t.length} chars`)

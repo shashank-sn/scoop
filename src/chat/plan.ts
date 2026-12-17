@@ -13,7 +13,7 @@ const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} a
 export function planText(o: { competitors: string[]; buyerProblems: string[]; schedule: Pick<ReportSchedule, 'day' | 'hour'> }) {
   const watch = [
     o.competitors.length ? list(o.competitors.slice(0, 3)) : 'your competitors',
-    ...(o.buyerProblems[0] ? [`buyers asking about ${o.buyerProblems[0].toLowerCase()}`] : []),
+    ...(o.buyerProblems[0] ? [`buyers looking for a fix (${o.buyerProblems[0].toLowerCase()})`] : []),
     'who the AI answer engines recommend',
   ]
   return `${PLAN_MARK}: ${list(watch)}. the full read lands ${scheduleLabel(o.schedule)} your time, that work?`
