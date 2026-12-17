@@ -203,7 +203,7 @@ ${moves.length ? `<details open><summary><h2>The play this week</h2><p class="le
 ${ai}
 ${d.themes.length ? `<details open><summary><h2>What people talk about</h2>${d.voices.length ? `<p class="lede">Mostly ${esc(d.voices.map(v => `${v.name} (${v.n})`).join(', '))}.</p>` : ''}</summary><div class="card">${bars(d.themes, 'mentions')}</div></details>` : ''}
 ${d.sources.length ? `<details open><summary><h2>Receipts</h2><p class="lede">Every claim above comes from these.</p></summary><div class="card"><ul class="receipts">${d.sources.map(s => `<li>${link(s.url, s.title || s.url)}<small>${esc(s.host)}${s.sentiment ? ` · ${esc(s.sentiment)}` : ''}</small></li>`).join('')}</ul></div></details>` : ''}
-<footer>${FLOWER}<span>Made by Scoop. Counts come from the sources linked above${d.models?.decide ? `; findings ranked by the ${esc(d.models.decide)} decision model` : ''}${d.models?.write ? `; summary and play written by ${esc(d.models.write)}` : ''}. A snapshot that doesn't change after it's sent. Reply in iMessage to dig in.</span></footer>
+<footer>${FLOWER}<span>Made by Scoop!</span></footer>
 </main></body></html>`
 }
 
