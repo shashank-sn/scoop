@@ -57,6 +57,12 @@ export function shapeReply(parts: string[], o: { room: number; maxLinks: number 
   const asks = (t: string) => t.trim().endsWith('?')
   const lastQ = bubbles.map(b => asks(b.text)).lastIndexOf(true)
   bubbles = bubbles.map((b, i) => (i !== lastQ && asks(b.text) ? { ...b, text: sentences(b.text).filter(s => !s.includes('?')).join(' ') } : b))
+  // Two questions in the asking bubble ("who are you? what are you building?") become its last one.
+  if (lastQ >= 0) {
+    const ss = sentences(bubbles[lastQ]!.text)
+    const lastAsk = ss.map(x => x.includes('?')).lastIndexOf(true)
+    bubbles[lastQ] = { ...bubbles[lastQ]!, text: ss.filter((x, i) => i === lastAsk || !x.endsWith('?')).join(' ') }
+  }
   if (lastQ >= 0 && lastQ < bubbles.length - 1) bubbles = [...bubbles.slice(0, lastQ), ...bubbles.slice(lastQ + 1), bubbles[lastQ]!]
   bubbles = bubbles.filter(b => b.text || b.urls.length)
   // A bubble that is only links joins the one before it, so the link previews under what it backs.

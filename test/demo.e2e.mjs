@@ -185,7 +185,9 @@ async function text(words, opts = {}) {
   const chat = bubbles.filter(b => !/\nwhy: /.test(b.text) && !/\/r\/[\w-]{22}/.test(b.text) && !b.text.startsWith('['))
   const longest = Math.max(0, ...chat.map(b => prose(b.text).length))
   const links = bubbles.flatMap(b => b.text.match(URLS) ?? []).length
-  const questions = chat.map(b => b.text).join('\n').match(/\?/g)?.length ?? 0
+  // Questions asked: bubbles that end with one, and every question in the last of them (a rhetorical one mid-bubble is fine).
+  const asking = chat.filter(b => b.text.trim().endsWith('?'))
+  const questions = asking.length + Math.max(0, (asking.at(-1)?.text.match(/\?/g)?.length ?? 0) - 1)
   const gaps = bubbles.slice(1).map((b, i) => (b.at && bubbles[i].at ? (b.at - bubbles[i].at) / 1000 : null)).filter(g => g !== null)
   shapes.push({ words, bubbles: bubbles.length, longest, links, questions, gaps })
   if (longest > 260) fail(`a chat bubble is ${longest} characters (want short texts): ${chat.find(b => prose(b.text).length === longest).text}`)

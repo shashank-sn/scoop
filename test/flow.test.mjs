@@ -112,3 +112,7 @@ test('markdown links become the words and a clean url', () => {
 test('the e2e looks for the same plan words the code sends', () => {
   assert.equal(PLAN_MARK, "here's what i'll keep an eye on")
 })
+
+test('two questions in one bubble become one', () => {
+  assert.deepEqual(shapeReply(["hey, i'm scoop.", 'so who am i talking to? what are you building?'], { room: 3, maxLinks: 1 }), ["hey, i'm scoop.", 'what are you building?'])
+})
