@@ -341,7 +341,6 @@ function similar(a: string, b: string) {
   return shared / Math.min(wa.size, wb.size) > 0.6
 }
 
-/** One debug row per turn: how many bubbles, and whether Keiki held them or delivered them. */
 /** Channel tools Keiki offered this turn that matter for rich UI, so line support can be read from D1. */
 const RICH = /widget|card|question|contact|location|pay|presentation/i
 async function logCaps(db: D1Database, workspaceId: string, turn: KeikiTurn, mcp: KeikiMcp) {
@@ -377,6 +376,7 @@ async function sendContactCard(db: D1Database, workspaceId: string, out: Outbox,
   }
 }
 
+/** One debug row per turn: how many bubbles, and whether Keiki held them or delivered them. */
 async function logSends(db: D1Database, workspaceId: string, turn: KeikiTurn, out: Outbox) {
   if (!out.results.length && !out.reactions.length) return
   const held = out.results.filter(r => r.held).length

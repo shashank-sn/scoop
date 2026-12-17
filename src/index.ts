@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { scanJob, scheduled, tickJob } from './schedule/jobs'
+import { scanJob, tickJob } from './schedule/jobs'
 import type { Env, Job } from './env'
 import { keikiTurn } from './keiki/webhook'
 import { ensureTick } from './schedule/tick'
@@ -46,9 +46,6 @@ app.get('/favicon.svg', c =>
 
 export default {
   fetch: app.fetch,
-  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(scheduled(event.cron, env))
-  },
   async queue(batch: MessageBatch<Job>, env: Env) {
     for (const message of batch.messages) {
       const job = message.body

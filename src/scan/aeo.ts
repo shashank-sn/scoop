@@ -11,6 +11,8 @@ import type { Env } from '../env'
 
 export type Engine = 'chatgpt' | 'perplexity' | 'google_ai_overview'
 export const ENGINE_LABEL: Record<Engine, string> = { chatgpt: 'ChatGPT', perplexity: 'Perplexity', google_ai_overview: 'Google AI Overview' }
+/** The display name for a stored engine id, or the id itself if it is not one we know. */
+export const engineLabel = (engine: string) => ENGINE_LABEL[engine as Engine] ?? engine
 
 type Answer = { engine: Engine; question: string; text: string; url: string | null; others: string[] }
 
@@ -126,7 +128,7 @@ export function detectAeo(brand: Brand, latest: Row[], previous: Row[], day: str
     rows
       .filter(r => (JSON.parse(r.named) as string[]).includes(name) || name === brand.name)
       .slice(0, 5)
-      .map((r, i) => ({ id: -(i + 1), about: 'ai', url: r.url ?? '', title: `${ENGINE_LABEL[r.engine as Engine] ?? r.engine}: "${r.question}" names ${(JSON.parse(r.named) as string[]).join(', ') || 'none of you'}`, at: r.run_at }))
+      .map((r, i) => ({ id: -(i + 1), about: 'ai', url: r.url ?? '', title: `${engineLabel(r.engine)}: "${r.question}" names ${(JSON.parse(r.named) as string[]).join(', ') || 'none of you'}`, at: r.run_at }))
   const base = (kind: Cluster['kind'], about: string, theme: string, score: number, ev: Cluster['evidence']): Cluster => ({
     key: `${kind}:${about}:${theme}:${day}`, kind, about, theme, score, recent: latest.length, baseline: previous.length, negative: 0, voices: {}, seeding: [], evidence: ev,
   })

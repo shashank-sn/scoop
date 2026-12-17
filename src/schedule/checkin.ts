@@ -80,8 +80,10 @@ export async function checkinJob(env: Env, job: Extract<Job, { type: 'checkin' }
   console.log('checkin_sent', workspaceId, result)
 }
 
-/** The nudge itself, in Scoop's voice. No model call: it has to be instant and can't go wrong. */
-/** told: they already named their company or site, even if Scoop hasn't saved a brand yet. */
+/**
+ * The nudge itself, in Scoop's voice. No model call: it has to be instant and can't go wrong.
+ * told: they already named their company or site, even if Scoop hasn't saved a brand yet.
+ */
 export function nudgeText(brand: Pick<Brand, 'name' | 'competitors'> | null, told = false) {
   if (!brand && told) brand = { name: '', competitors: [] }
   if (!brand) return "no rush, i'm not going anywhere. whenever you're back, tell me what you're building (a site works too) and i'll start snooping"

@@ -225,6 +225,9 @@ function isoish(s: string) {
   return /T/.test(s) ? s : `${s.replace(' ', 'T')}Z`
 }
 
+/** Epoch ms of a D1 datetime('now') value ("2026-12-16 08:01:05", UTC). */
+export const sqliteMs = (s: string) => Date.parse(isoish(s))
+
 /** Forgets everything about a workspace's business (start over, or a new Keiki conversation). True if there was anything. */
 export async function resetWorkspace(db: D1Database, id: string) {
   const ws = await db.prepare('SELECT profile, notes FROM workspace WHERE id = ?').bind(id).first<{ profile: string; notes: string }>()

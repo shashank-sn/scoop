@@ -3,7 +3,7 @@ import { synthesize } from './synthesize'
 import type { Env } from '../env'
 import { perception } from './perceive'
 import type { Outbox } from '../keiki/send'
-import { ENGINE_LABEL } from '../scan/aeo'
+import { engineLabel } from '../scan/aeo'
 import { hostOf } from '../scan/write'
 
 // The report as a link. iMessage on the shared line has no cards or app UI, so the report is a short text
@@ -94,7 +94,7 @@ export function composeReport(i: ReportInput): ReportData {
 
   let ai: ReportData['ai'] = null
   if (i.ai.length) {
-    const rows = i.ai.map(a => ({ engine: ENGINE_LABEL[a.engine as keyof typeof ENGINE_LABEL] ?? a.engine, question: a.question, named: JSON.parse(a.named) as string[], url: a.url }))
+    const rows = i.ai.map(a => ({ engine: engineLabel(a.engine), question: a.question, named: JSON.parse(a.named) as string[], url: a.url }))
     const counts = new Map<string, number>()
     for (const r of rows) for (const n of new Set(r.named)) counts.set(n, (counts.get(n) ?? 0) + 1)
     const names = [...counts].map(([name, n]) => ({ name, n, you: same(name, brand.name) }))

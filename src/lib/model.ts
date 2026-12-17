@@ -72,7 +72,7 @@ export async function decideEach(env: Env, state: string, question: string, item
  * Returns null when no decision model is configured or the call fails, so the caller decides.
  */
 export async function interruptProbability(env: Env, text: string): Promise<number | null> {
-  const id = env.SCOOP_MODEL_DECIDE?.split(',')[0]?.trim()
+  const id = decideModelId(env)
   if (!id) return null
   try {
     const provider = createTypeSafeAi({ apiKey: env.OPENCODE_API_KEY, baseURL: OPENCODE_DECISIONS })
