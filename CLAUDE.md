@@ -6,6 +6,7 @@ iMessage market intelligence agent. `SCOPE.md` is the source of truth. Read it b
 
 - Stack: Keiki (external harness), Cloudflare Workers, D1, Queues, Monid, OpenCode models. No Cron Triggers: the account has no free cron slot, so a self-ticking queue chain (`src/schedule/tick.ts`) runs the background sweep. Agent37 is not in v1.
 - Models come from `SCOOP_MODEL*` env vars (`src/lib/model.ts`). Do not hardcode a model.
+- D1 read budget: each active brand uses ~100k–150k rows read/day (`mentionsSince` `LIMIT 2000` every 30 min). Above ~30–40 active brands on the 5M/day free limit, relax the scan cadence (`src/schedule/tick.ts`, `src/schedule/jobs.ts`) or lower the `LIMIT 2000` cap (`src/lib/db.ts`).
 - X is on in the hackathon demo (shashank's decision, 2026-12-16), knowing the organizers asked builders to avoid X scraping. Turn it off with `SCOOP_SOURCES=reddit,news,web`.
 - Hackathon deadline: 2026-12-19, midnight PT.
 - Codes from the organizer's post: Monid `app.monid.ai/?promo=KEIKI20`, Keiki Starter `MONID-KEIKI` at `onkeiki.link/landing`.
@@ -29,5 +30,7 @@ iMessage market intelligence agent. `SCOPE.md` is the source of truth. Read it b
 ## Rules
 
 - Never commit keys. Use `.dev.vars` locally and Worker secrets in Cloudflare.
+- Deploy with `npx wrangler deploy --keep-vars` (or add `SCOOP_MODEL*` to `vars` in `wrangler.jsonc`), because plain `wrangler deploy` drops Worker env vars set via the Cloudflare API/dashboard.
+- Back any new query on growing tables (`mention`, `notice`, `finding`) with an index in `migrations/` so D1 `rows_read` stays flat.
 - Work on a feature branch.
 - Every claim in a brief needs a source link.
