@@ -110,10 +110,11 @@ export async function phaseDone(db: D1Database, workspaceId: string, brandId: nu
 export async function noticeStats(db: D1Database, workspaceId: string, kind: 'alert' | 'report', hours = 24) {
   const row = await db
     .prepare(
-      `SELECT sum(sent_at >= datetime('now', ?)) AS recent, (julianday('now') - julianday(max(sent_at))) * 24 AS since
-       FROM notice WHERE workspace_id = ? AND kind = ?`,
+      `SELECT
+         (SELECT count(*) FROM notice WHERE workspace_id = ? AND kind = ? AND sent_at >= datetime('now', ?)) AS recent,
+         (SELECT (julianday('now') - julianday(sent_at)) * 24 FROM notice WHERE workspace_id = ? AND kind = ? ORDER BY sent_at DESC LIMIT 1) AS since`,
     )
-    .bind(`-${hours} hours`, workspaceId, kind)
+    .bind(workspaceId, kind, `-${hours} hours`, workspaceId, kind)
     .first<{ recent: number | null; since: number | null }>()
   return { recent: row?.recent ?? 0, hoursSinceLast: row?.since ?? null }
 }
