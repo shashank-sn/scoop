@@ -82,7 +82,7 @@ export async function runScan(
   state.newMentions += await store(db, brand, found)
   state.tagged += await tagMentions(env, db, brand, await untagged(db, brand.id, 100))
   lap(`tagged ${state.tagged}`)
-  if (phase === 'warm') {
+  if (phase === 'warm' || (phase === 'fast' && !opts.asked && !first)) {
     await addUsage(db, brand.workspace_id, state.calls, state.costUsd)
     return state
   }
@@ -106,7 +106,12 @@ export async function runScan(
   await addUsage(db, brand.workspace_id, state.calls, state.costUsd)
   if (phase === 'rest') {
     await db.prepare("UPDATE brand SET last_scan_at = datetime('now') WHERE id = ?").bind(brand.id).run()
-    await env.JOBS.send({ type: 'prep', brandId: brand.id }).catch(() => {})
+    const synthFresh =
+      !opts.asked &&
+      !first &&
+      state.findings.length === 0 &&
+      !!(await db.prepare("SELECT 1 FROM synth WHERE brand_id = ? AND created_at >= datetime('now', '-6 hours')").bind(brand.id).first())
+    if (!synthFresh) await env.JOBS.send({ type: 'prep', brandId: brand.id }).catch(() => {})
   }
   return state
 }

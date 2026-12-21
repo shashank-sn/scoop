@@ -1,7 +1,7 @@
 import { getBrandById, getWorkspace, mentionsSince, type Brand } from '../lib/db'
 import { synthesize } from './synthesize'
 import type { Env } from '../env'
-import { perception } from './perceive'
+import { perceptionFromMentions } from './perceive'
 import type { Outbox } from '../keiki/send'
 import { engineLabel } from '../scan/aeo'
 import { hostOf } from '../scan/write'
@@ -65,7 +65,7 @@ export type ReportInput = {
   days: number
   now: Date
   mentions: { about: string; sentiment?: string | null; at: string }[]
-  perception: Awaited<ReturnType<typeof perception>>
+  perception: ReturnType<typeof perceptionFromMentions>
   findings: { body: string }[]
   ai: AiRow[]
 }
@@ -151,8 +151,7 @@ export function summaryLines(d: ReportData): string[] {
 /** Builds the snapshot from stored rows, then lets the decision and write models rank it and write the play within budgetMs. */
 export async function buildReport(env: Env, brand: Brand, days: number, budgetMs = 12_000, now = new Date()): Promise<{ data: ReportData; findingIds: number[] }> {
   const since = new Date(now.getTime() - days * 86_400_000).toISOString()
-  const [p, mentions, findings, ai] = await Promise.all([
-    perception(env.DB, brand, days),
+  const [mentions, findings, ai] = await Promise.all([
     mentionsSince(env.DB, brand.id, since).then(ms => ms.filter(m => m.tagged && m.relevant !== 0)),
     env.DB.prepare(`SELECT id, body FROM finding WHERE brand_id = ? AND created_at >= datetime('now', ?) ORDER BY delivered_at IS NOT NULL, id DESC LIMIT 5`)
       .bind(brand.id, `-${days} days`)
@@ -165,6 +164,7 @@ export async function buildReport(env: Env, brand: Brand, days: number, budgetMs
       .all<AiRow>()
       .then(r => r.results),
   ])
+  const p = perceptionFromMentions(brand, days, mentions)
   const base = composeReport({ brand, days, now, mentions, perception: p, findings, ai })
   const profile = (await getWorkspace(env.DB, brand.workspace_id).catch(() => null))?.profile ?? {}
   const data = await synthesize(env, base, profile, budgetMs, brand.id).catch(error => {

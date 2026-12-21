@@ -8,6 +8,10 @@ import { hostOf } from '../scan/write'
 export async function perception(db: D1Database, brand: Brand, days: number) {
   const since = new Date(Date.now() - days * 86_400_000).toISOString()
   const all = (await mentionsSince(db, brand.id, since)).filter(m => m.tagged && m.relevant !== 0)
+  return perceptionFromMentions(brand, days, all)
+}
+
+export function perceptionFromMentions(brand: Brand, days: number, all: MentionRow[]) {
   const ours = all.filter(m => m.about === 'brand')
   const tally = (ms: MentionRow[], f: (m: MentionRow) => string | null | undefined) => {
     const out: Record<string, number> = {}
